@@ -63,12 +63,36 @@ fn waterSurface(xz: vec2f) -> vec3f {
   return mix(sea, s, w);
 }
 
+// Foam and glow from the simulation. At night the strip of sea inside the
+// seaward edge glows where the swell churns it, but the open sea beyond is not
+// simulated. Past the edge the glow carries on from the last simulated row: a
+// short solid falloff with a ragged, drifting reach, then a thinning scatter of
+// the same sparkles water.wgsl draws, so it dissolves instead of stopping on a
+// straight line.
 fn waterExtras(xz: vec2f) -> vec2f {
   let w = simWeight(xz);
-  if (w <= 0.0) {
-    return vec2f(0.0);
+  var extras = vec2f(0.0);
+  if (w > 0.0) {
+    extras = textureSampleLevel(surfaceB, linearClamp, simUv(xz), 0.0).xy * w;
   }
-  return textureSampleLevel(surfaceB, linearClamp, simUv(xz), 0.0).xy * w;
+  let edge = SIM_CENTER.y - SIM_HALF.y + 0.12;
+  let beyond = edge - xz.y;
+  if (beyond <= 0.0 || beyond >= 0.3) {
+    return extras;
+  }
+  let at = vec2f(xz.x, edge);
+  let reachW = simWeight(at);
+  if (reachW <= 0.0) {
+    return extras;
+  }
+  let t = frame.camera.w;
+  let ragged = vnoise(vec2f(xz.x * 3.0 + t * 0.05, xz.y * 2.0));
+  let solid = 1.0 - smoothstep(0.0, 0.05 + 0.06 * ragged, beyond);
+  let thin = clamp(beyond / (0.1 + 0.2 * ragged), 0.0, 1.0);
+  let n = vnoise(xz * 140.0 + t * 3.0);
+  let specks = smoothstep(0.6 + 0.3 * thin, 0.7 + 0.3 * thin, n) * (1.0 - thin);
+  extras.y = textureSampleLevel(surfaceB, linearClamp, simUv(at), 0.0).y * reachW * max(solid, specks);
+  return extras;
 }
 
 fn skyColor(dir: vec3f) -> vec3f {

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#3b4a46" />
+    <meta name="robots" content="noindex" />
+    <title>Not found · Tidepool</title>
+    <meta name="description" content="Nothing lives at this address. Tidepool is a living tide pool in WebGPU." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <style>
+      :root {
+        --ink: #f4f1ea;
+        --shade: rgb(0 0 0 / 0.35);
+        --scrim: 0 0 0;
+        --halo: 0 0 2px rgb(var(--scrim) / 0.25), 0 1px 8px var(--shade);
+        --ink-line: rgb(244 241 234 / 0.42);
+        --bg: #3b4a46;
+        --inset-top: max(20px, env(safe-area-inset-top));
+        --inset-right: max(22px, env(safe-area-inset-right));
+        --inset-bottom: max(20px, env(safe-area-inset-bottom));
+        --inset-left: max(22px, env(safe-area-inset-left));
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--ink);
+        font: 400 15px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        overflow: hidden;
+        overflow: clip;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        position: fixed;
+        inset: 0;
+        text-shadow: var(--halo);
+      }
+      main::before, main::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        z-index: -1;
+        pointer-events: none;
+      }
+      main::before {
+        top: 0;
+        height: clamp(90px, 16vh, 150px);
+        background:
+          radial-gradient(300px 100% at 0 0, rgb(var(--scrim) / 0.28), rgb(var(--scrim) / 0.2) 50%, transparent),
+          linear-gradient(rgb(var(--scrim) / 0.24), rgb(var(--scrim) / 0.15) 35%, rgb(var(--scrim) / 0.05) 70%, transparent);
+      }
+      main::after {
+        bottom: 0;
+        height: clamp(130px, 24vh, 230px);
+        background:
+          radial-gradient(60% 80% at 0 100%, rgb(var(--scrim) / 0.24), rgb(var(--scrim) / 0.2) 60%, transparent),
+          linear-gradient(to top, rgb(var(--scrim) / 0.36), rgb(var(--scrim) / 0.24) 35%, rgb(var(--scrim) / 0.08) 70%, transparent);
+      }
+      img {
+        position: absolute;
+        inset: 0;
+        z-index: -2;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      h1 {
+        position: absolute;
+        top: var(--inset-top);
+        left: var(--inset-left);
+        margin: 0;
+        font-size: inherit;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      p {
+        position: absolute;
+        left: var(--inset-left);
+        right: var(--inset-right);
+        bottom: var(--inset-bottom);
+        max-width: 32rem;
+        margin: 0;
+      }
+      a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 40px;
+        margin-top: 12px;
+        padding: 0 16px;
+        color: var(--ink);
+        text-decoration: none;
+        background: rgb(var(--scrim) / 0.3);
+        border: 1px solid var(--ink-line);
+        border-radius: 999px;
+        transition: background-color 0.2s ease;
+      }
+      a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+      @media (hover: hover) {
+        a:hover { background: rgb(var(--scrim) / 0.45); }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        a { transition: background-color 0.2s ease, transform 0.15s ease; }
+        a:active { transform: scale(0.96); }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <picture>
+        <source media="(max-aspect-ratio: 9/10)" srcset="/still-tall.jpg" />
+        <img src="/still.jpg" srcset="/still.jpg 1600w, /still-2x.jpg 2880w" sizes="(max-aspect-ratio: 16/10) 160vh, 100vw" alt="" />
+      </picture>
+      <h1>Tidepool</h1>
+      <p>Nothing lives at this address.<br /><a href="/">Back to the pool</a></p>
+    </main>
+  </body>
+</html>

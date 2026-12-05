@@ -1,8 +1,8 @@
-import { EMBED, SHADOW, SIM } from './config';
+import { EMBED, SHADOW } from './config';
 import { Ground } from './ground';
 import { clockLabel, lookAt, tideAt, tideLabel, type Look } from './look';
 import { clamp, damp, invert, lerp, lookAt as viewMatrix, multiply, normalize, ortho, perspective, transform, type Vec3 } from './math';
-import { Renderer, SIM_FLOATS } from './renderer';
+import { Renderer } from './renderer';
 import { Life } from './life';
 import { Sound } from './sound';
 
@@ -12,6 +12,9 @@ export interface HourInfo {
   tide: string;
   background: string;
 }
+
+/** Things a visitor can find out for themselves; each retires its hint. */
+export type Discovery = 'tide' | 'still';
 
 interface Surge {
   age: number;
@@ -23,29 +26,39 @@ const SURGE_START = -5.2;
 const SURGE_SPEED = 1.45;
 const SURGE_WIDTH = 0.38;
 const MAX_DROPS = 16;
+// The camera settles from a higher, closer, slightly turned view on arrival.
+const ARRIVAL_SECONDS = 4.5;
 
 export class App {
   readonly renderer: Renderer;
-  readonly sound = new Sound();
+  readonly sound: Sound;
   life!: Life;
   ground!: Ground;
+  /** Resolves once the first frame has finished on the GPU. */
+  readonly drawn: Promise<void>;
+  onDiscover: (what: Discovery) => void = () => {};
 
   hour: number;
   private hourTarget: number;
+  private readonly startHour: number;
   time = 0;
   private frameIndex = 0;
   private last = 0;
   private raf = 0;
   private paused = false;
+  private disposed = false;
+  private readonly listeners = new AbortController();
+  private markDrawn!: () => void;
+  private discovered = new Set<Discovery>();
   private look: Look;
   private eye: Vec3 = [0, 4, 4];
   private viewProj = new Float32Array(16);
   private invViewProj = new Float32Array(16);
   private sway = [0, 0];
+  private arrival: number;
   private renderScale = 1;
   private slowFrames = 0;
   private fastFrames = 0;
-  private revealed = 0;
 
   private surge: Surge | null = null;
   private nextSurge = 6;
@@ -71,16 +84,23 @@ export class App {
     private readonly canvas: HTMLCanvasElement,
     onHour: (info: HourInfo) => void,
     startHour: number,
+    sound = new Sound(),
   ) {
     this.renderer = new Renderer(device, context, format);
+    this.sound = sound;
     this.onHour = onHour;
     this.hour = startHour;
     this.hourTarget = startHour;
+    this.startHour = startHour;
     this.look = lookAt(startHour);
+    // Embedded, the host cross-fades from a still of the resting view.
+    this.arrival = EMBED || this.reducedMotion.matches ? 1 : 0;
+    this.drawn = new Promise((resolve) => (this.markDrawn = resolve));
   }
 
   async init(seed: number) {
     await this.renderer.buildTerrain();
+    if (this.disposed) return;
     this.ground = new Ground(this.renderer.heights!);
     this.life = new Life(this.renderer, this.ground, seed);
     this.bindInput();
@@ -89,7 +109,7 @@ export class App {
   }
 
   setPaused(paused: boolean) {
-    if (this.paused === paused) return;
+    if (this.paused === paused || this.disposed) return;
     this.paused = paused;
     if (paused) {
       cancelAnimationFrame(this.raf);
@@ -100,47 +120,84 @@ export class App {
     }
   }
 
+  /** Stops drawing and listening, after the GPU device is lost. */
+  dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.listeners.abort();
+  }
+
+  /** Where the clock is heading, so a restarted pool can pick it up. */
+  get targetHour() {
+    return this.hourTarget;
+  }
+
+  private turnClock(by: number) {
+    this.hourTarget += by;
+    if (Math.abs(this.hourTarget - this.startHour) > 0.75) this.discover('tide');
+  }
+
+  private discover(what: Discovery) {
+    if (this.discovered.has(what)) return;
+    this.discovered.add(what);
+    this.onDiscover(what);
+  }
+
   // ---------------------------------------------------------------- input
 
   private bindInput() {
     const c = this.canvas;
+    const signal = this.listeners.signal;
     // ?embed: the pool sits inside another page (brandonlai.me/beta). Touching
     // and hovering the water still work, but scrolling belongs to the host page,
     // so the wheel, arrow keys and two-finger swipe leave the clock alone.
     const embedded = new URLSearchParams(location.search).has('embed');
-    c.addEventListener('pointermove', (e) => this.onPointer(e));
-    c.addEventListener('pointerdown', (e) => {
-      if (!e.isPrimary) return;
-      this.onPointer(e);
-      this.pointer.pressed = true;
-      const w = this.pointer.world;
-      if (w) this.touch(w, 1);
-    });
+    c.addEventListener('pointermove', (e) => this.onPointer(e), { signal });
+    c.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (!e.isPrimary) return;
+        this.onPointer(e);
+        this.pointer.pressed = true;
+        const w = this.pointer.world;
+        if (w) this.touch(w, 1);
+      },
+      { signal },
+    );
     const release = (e: PointerEvent) => {
       if (!e.isPrimary) return;
       this.pointer.pressed = false;
       if (e.pointerType !== 'mouse') this.pointer.active = false;
     };
-    c.addEventListener('pointerup', release);
-    c.addEventListener('pointercancel', release);
-    c.addEventListener('pointerleave', () => {
-      this.pointer.active = false;
-      this.pointer.world = null;
-    });
+    c.addEventListener('pointerup', release, { signal });
+    c.addEventListener('pointercancel', release, { signal });
+    c.addEventListener(
+      'pointerleave',
+      () => {
+        this.pointer.active = false;
+        this.pointer.world = null;
+      },
+      { signal },
+    );
     if (embedded) {
-      addEventListener('message', (e) => {
-        if (e.data?.rockpool === 'pause') this.setPaused(true);
-        else if (e.data?.rockpool === 'resume') this.setPaused(false);
-      });
+      addEventListener(
+        'message',
+        (e) => {
+          if (e.data?.rockpool === 'pause') this.setPaused(true);
+          else if (e.data?.rockpool === 'resume') this.setPaused(false);
+        },
+        { signal },
+      );
       return;
     }
     addEventListener(
       'wheel',
       (e) => {
         if (e.ctrlKey) return;
-        this.hourTarget += e.deltaY * 0.0035;
+        this.turnClock(e.deltaY * 0.0035);
       },
-      { passive: true },
+      { passive: true, signal },
     );
     // Two-finger vertical swipe moves the clock on touch screens.
     let twoFinger: number | null = null;
@@ -150,18 +207,23 @@ export class App {
         if (e.touches.length === 2) {
           e.preventDefault();
           const y = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-          if (twoFinger !== null) this.hourTarget += (twoFinger - y) * 0.012;
+          if (twoFinger !== null) this.turnClock((twoFinger - y) * 0.012);
           twoFinger = y;
           this.pointer.active = false;
         }
       },
-      { passive: false },
+      { passive: false, signal },
     );
-    c.addEventListener('touchend', () => (twoFinger = null));
-    addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowUp') this.hourTarget -= 0.5;
-      if (e.key === 'ArrowDown') this.hourTarget += 0.5;
-    });
+    c.addEventListener('touchend', () => (twoFinger = null), { signal });
+    addEventListener(
+      'keydown',
+      (e) => {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.key === 'ArrowUp') this.turnClock(-0.5);
+        if (e.key === 'ArrowDown') this.turnClock(0.5);
+      },
+      { signal },
+    );
   }
 
   private onPointer(e: PointerEvent) {
@@ -199,7 +261,7 @@ export class App {
   // ---------------------------------------------------------------- frame
 
   private loop = (now: number) => {
-    if (this.paused) {
+    if (this.paused || this.disposed) {
       this.raf = 0;
       return;
     }
@@ -232,7 +294,6 @@ export class App {
   frame(dt: number) {
     this.time += dt;
     this.frameIndex++;
-    this.revealed = Math.min(1, this.revealed + dt / 1.6);
 
     this.hour = lerp(this.hour, this.hourTarget, damp(4, dt));
     this.look = lookAt(this.hour);
@@ -271,8 +332,10 @@ export class App {
     const maxSubsteps = EMBED ? 3 : 6;
     const substeps = Math.min(maxSubsteps, Math.max(1, Math.ceil(dt / stepBudget)));
     this.writeSim(dt, substeps, tide);
-    this.renderer.render({ dt, substeps, data: this.renderer.simData }, this.time, this.look.exposure * this.revealed);
+    this.renderer.render({ dt, substeps, data: this.renderer.simData }, this.time, this.look.exposure);
     this.drops.length = 0;
+    if (this.frameIndex === 1) this.renderer.device.queue.onSubmittedWorkDone().then(this.markDrawn, this.markDrawn);
+    if (this.life.inspecting) this.discover('still');
   }
 
   private reportHour() {
@@ -312,12 +375,15 @@ export class App {
     const sy = this.pointer.active && !this.reducedMotion.matches ? this.pointer.screen[1] - 0.5 : 0;
     this.sway[0] = lerp(this.sway[0], sx, damp(1.5, dt));
     this.sway[1] = lerp(this.sway[1], sy, damp(1.5, dt));
-    const yaw = (portrait ? Math.PI / 2 : 0) + this.sway[0] * 0.035;
-    const p = pitch + this.sway[1] * 0.025;
+    this.arrival = Math.min(1, this.arrival + dt / ARRIVAL_SECONDS);
+    const settle = Math.pow(1 - this.arrival, 3);
+    const yaw = (portrait ? Math.PI / 2 : 0) + this.sway[0] * 0.035 - settle * 0.16;
+    const p = pitch + this.sway[1] * 0.025 + settle * 0.2;
+    const reach = distance * (1 - settle * 0.12);
     this.eye = [
-      target[0] + Math.sin(yaw) * Math.cos(p) * distance,
-      target[1] + Math.sin(p) * distance,
-      target[2] + Math.cos(yaw) * Math.cos(p) * distance,
+      target[0] + Math.sin(yaw) * Math.cos(p) * reach,
+      target[1] + Math.sin(p) * reach,
+      target[2] + Math.cos(yaw) * Math.cos(p) * reach,
     ];
     const view = viewMatrix(this.eye, target, [0, 1, 0]);
     const proj = perspective(fov, aspect, 0.1, 60);
@@ -425,7 +491,5 @@ export class App {
     drops.forEach((d, i) => s.set(d, 16 + i * 4));
     s.set([drops.length, 1.35, 0, 0], 80);
     s.set(this.oceanParams(tide), 84);
-    void SIM_FLOATS;
-    void SIM;
   }
 }

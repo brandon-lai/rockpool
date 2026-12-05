@@ -65,11 +65,16 @@ fn rockReflection(p: vec3f, r: vec3f) -> vec4f {
   return vec4f(0.0);
 }
 
-fn foamPattern(p: vec2f, t: f32) -> f32 {
-  let v = voronoi(p * 26.0 + vec2f(fbm3(p * 4.0 + t * 0.2)) * 2.0);
-  let bubbles = smoothstep(0.02, 0.12, v.y);
+// Foam lace: a broken web of white between drifting foam cells, with fine
+// grain. Sparse foam is a few filaments; dense foam closes up into a sheet.
+// x: the lace, y: slow noise that gathers the foam into drifts.
+fn foamPattern(p: vec2f, t: f32) -> vec2f {
+  let warp = fbm3(p * 4.0 + t * 0.2);
   let streaks = fbm3(p * 9.0 + vec2f(t * 0.15, t * 0.3));
-  return mix(bubbles, 1.0, smoothstep(0.55, 0.8, streaks));
+  let v = voronoi(p * 11.0 + vec2f(warp, streaks) * 2.6);
+  let lace = (1.0 - smoothstep(0.0, 0.32, v.y)) * smoothstep(0.2, 0.6, streaks + 0.25 * v.z);
+  let grain = vnoise(p * 150.0 + t * 0.5);
+  return vec2f(clamp(lace * 0.85 + streaks * 0.4 + grain * 0.14 - 0.15, 0.0, 1.0), warp);
 }
 
 @fragment
@@ -146,9 +151,13 @@ fn fs(in: VsOut) -> @location(0) vec4f {
   let shore = 1.0 - smoothstep(0.0, 0.05 + 0.04 * frame.extra.w, sample.x - terrainH);
   let seaSide = 1.0 - smoothstep(-2.7, -1.6, p.z);
   let crest = smoothstep(0.035, 0.07, sample.x) * seaSide;
-  let pattern = foamPattern(p.xz, t);
-  let foamAmount = clamp(extras.x * 1.2 + (shore * (0.35 + frame.extra.w) * seaSide + crest) * pattern, 0.0, 1.0) * pattern;
-  let foamColor = vec3f(0.9, 0.93, 0.95) * light * 0.95;
+  let foam = foamPattern(p.xz, t);
+  let gather = 0.45 + 0.9 * smoothstep(0.3, 0.7, foam.y);
+  let density = clamp(extras.x * 1.2 + (shore * (0.35 + frame.extra.w) * seaSide + crest) * gather, 0.0, 1.0);
+  let cover = smoothstep(0.0, 0.2, foam.x - (1.0 - density * 1.25)) * smoothstep(0.0, 0.12, density);
+  // Bubble walls are opaque, their middles thinner, so even dense foam has grain.
+  let foamAmount = cover * mix(0.5, 1.0, foam.x);
+  let foamColor = vec3f(0.9, 0.93, 0.95) * light * 0.95 * (0.8 + 0.2 * foam.x);
   color = mix(color, foamColor, foamAmount * 0.9);
 
   // Plankton glow at night where the water is disturbed.

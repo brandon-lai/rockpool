@@ -94,14 +94,32 @@ fn force(@builtin(global_invocation_id) id: vec3u) {
     s.w += exp(-dist * dist / (r * r * 4.0)) * sim.pointerShape.w * dt;
   }
 
-  // Wind ripples, gusting across the pool.
+  // Wind ripples. Each cell is pushed by how far the wind stands above its
+  // pool neighbours 15 cm away. The pushes cancel in pairs, so the wind
+  // can ripple the pool but never slowly fill or drain it. A plain push let
+  // the noise's pool-wide average sink the level until the shallow lobe ran
+  // dry and churned up a sheet of foam and glow.
   let t = sim.clock.x;
+  let here = windAt(p, t);
+  let reach = i32(round(0.15 / cellSize()));
+  var push = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let o = select(vec2i(0, reach), vec2i(reach, 0), k < 2) * select(-1, 1, k % 2 == 0);
+    let n = c + o;
+    if (all(n >= vec2i(0)) && all(n < SIM_SIZE) && abs(mask[cellIndex(n)] - 1.0) < 0.5) {
+      push += here - windAt(cellPosition(n), t);
+    }
+  }
+  s.y += push * 0.22 * sim.clock.y * dt * 5.0;
+  s.w += energy;
+  state[i] = s;
+}
+
+fn windAt(p: vec2f, t: f32) -> f32 {
   let gust = smoothstep(0.25, 0.75, vnoise(p * 0.6 + vec2f(t * 0.21, -t * 0.13)));
   let chop = (vnoise(p * 11.0 + vec2f(t * 1.7, -t * 1.1)) - 0.5) +
     (vnoise(p * 23.0 - vec2f(t * 2.9, t * 2.3)) - 0.5) * 0.6;
-  s.y += chop * (0.25 + gust) * sim.clock.y * dt * 5.0;
-  s.w += energy;
-  state[i] = s;
+  return chop * (0.25 + gust);
 }
 
 fn neighbour(c: vec2i, center: vec4f) -> vec4f {

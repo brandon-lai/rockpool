@@ -22,14 +22,26 @@ export class Sound {
   private stir = 0;
 
   async toggle(): Promise<boolean> {
-    if (!this.ctx) this.build();
-    const ctx = this.ctx!;
-    this.enabled = !this.enabled;
-    if (this.enabled && ctx.state !== 'running') await ctx.resume();
-    const now = ctx.currentTime;
-    this.master.gain.cancelScheduledValues(now);
-    this.master.gain.setTargetAtTime(this.enabled ? 0.9 : 0, now, this.enabled ? 0.6 : 0.15);
+    try {
+      if (!this.ctx) this.build();
+      const ctx = this.ctx!;
+      this.enabled = !this.enabled;
+      if (this.enabled && ctx.state !== 'running') await ctx.resume();
+      const now = ctx.currentTime;
+      this.master.gain.cancelScheduledValues(now);
+      this.master.gain.setTargetAtTime(this.enabled ? 0.9 : 0, now, this.enabled ? 0.6 : 0.15);
+    } catch (error) {
+      // No audio device, or the browser refused to start one: stay silent.
+      console.warn(error);
+      this.enabled = false;
+    }
     return this.enabled;
+  }
+
+  /** Hidden tabs go quiet; the surf comes back with the page. */
+  setHidden(hidden: boolean) {
+    if (!this.ctx || !this.enabled) return;
+    (hidden ? this.ctx.suspend() : this.ctx.resume()).catch(() => {});
   }
 
   private build() {

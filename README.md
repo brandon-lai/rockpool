@@ -7,7 +7,9 @@ often the sea surges in through the gully. Scroll (or swipe with two
 fingers) to turn the clock and the tide.
 
 No engine and no assets: every rock, creature and sound is generated in
-code. The production bundle is about 37 KB gzipped.
+code. The production bundle is about 35 KB gzipped. The interface's
+palette, type and motion, and the contrast it was measured at, are in
+[DESIGN.md](DESIGN.md).
 
 ## How it works
 
@@ -15,7 +17,9 @@ Each frame, in order:
 
 1. **Water simulation** (compute, `src/shaders/sim.wgsl`). A 416×384 height
    field over the pool, gully and a strip of sea. Forces: the pointer drags
-   a wake, taps and fish add drops, and noise adds wind ripples. A wave
+   a wake, taps and fish add drops, and noise adds wind ripples. The wind
+   pushes each cell against its neighbours 15 cm away, so the pushes cancel
+   in pairs: it ripples the pool but can never slowly fill or drain it. A wave
    equation, with a little viscosity, runs in several substeps. Cells on the
    seaward edge follow the analytic sea, so swells and surges flow in
    through the gully. Foam and night-time plankton glow drift down the
@@ -67,8 +71,40 @@ npm run dev
 Needs a browser with WebGPU (recent Chrome, Edge or Safari).
 
 URL parameters: `?hour=18` starts at a given hour, `?seed=3` fixes the
-creatures, `?clean` hides the text, and `?zoom=3&at=0.5,0.6` moves the
-camera for close inspection.
+creatures, `?clean` hides the text, `?embed` is for iframes (below), and
+`?zoom=3&at=0.5,0.6` moves the camera for close inspection.
+
+`npm run build` type-checks and bundles. In production builds, a small Vite
+plugin (`vite.config.ts`) strips comments and indentation from the WGSL;
+dev serves the readable shaders, so compile errors point at real lines.
+
+## Embedding
+
+`/?embed` is the pool for an iframe on another page (brandonlai.me/beta).
+It hides the text, skips the opening camera move, runs smaller render
+targets at about 30 fps with the pixel ratio capped at 1.25, and leaves
+the wheel, arrow keys and vertical swipes to the host page; hovering and
+touching the water still work. Once the first frame is actually on screen,
+it posts `{ rockpool: 'ready' }` to the parent, so the host can cross-fade
+from its own still. The host can post `{ rockpool: 'pause' }` and
+`{ rockpool: 'resume' }` back, for example when the iframe scrolls out of
+view.
+
+## When it can't run
+
+Without WebGPU, the page shows a still of the pool (`public/still.jpg`,
+`still-2x.jpg` on high-density screens, or `still-tall.jpg` on tall ones),
+says what it needs, and offers to copy the link for another browser (when
+the browser blocks the clipboard, the address appears in the note,
+selectable, instead). The stills are only fetched then, so the
+live pool loads no images; an embed leaves the still to its host. If the
+GPU is lost mid-visit, the pool restarts itself up to twice at the same
+hour, then shows the still with a Reload button. Without JavaScript, a line
+explains that it is drawn live.
+
+`public/og.jpg` is the share card, and `public/404.html` is the not-found
+page, which reuses the stills. All four images are frames from the live
+build; re-shoot them if the look changes.
 
 ## Checks
 
@@ -78,9 +114,23 @@ node scripts/check.mjs http://localhost:5173
 ```
 
 Drives headless Chrome with WebGPU and checks: a fast hand scatters the
-fish, a still hand draws one in, touching an anemone closes it, scrolling
-turns the clock, a surge reaches the pool, and nothing logs an error.
-`scripts/shoot.mjs` takes screenshots.
+fish, a still hand draws one in, touching an anemone closes it, tapping
+the water splashes, scrolling turns the clock, a surge reaches the pool,
+nothing logs an error, and without WebGPU the still and its note appear.
+Run it against `npm run build && npm run preview` (port 4173) to check the
+production bundle. `scripts/shoot.mjs` takes screenshots.
+
+## Launch checklist
+
+What only the owner can check:
+
+- [ ] Open it on a real iPhone (Safari) and a real Android phone (Chrome),
+      including inside X's in-app browser, where WebGPU may be missing and
+      the still should appear.
+- [ ] Turn the sound on and listen through speakers and headphones.
+- [ ] Paste the URL into a post draft on X to see the card (`og.jpg`).
+- [ ] On the embedding page (brandonlai.me/beta), watch the cross-fade from
+      its still to the live pool.
 
 ## Credits
 

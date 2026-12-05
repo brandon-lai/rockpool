@@ -6,8 +6,8 @@
 //
 // Checks: WebGPU starts without errors, the scene renders, a fast hand
 // scatters the fish, a still hand draws a fish in, touching an anemone
-// closes it, tapping the water ripples it, the clock turns on scroll, and a
-// surge arrives from the sea.
+// closes it, tapping the water ripples it, the clock turns on scroll, a
+// surge arrives from the sea, and without WebGPU a still stands in.
 
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
@@ -160,6 +160,22 @@ const fishState = () => evaluate(`window.rockpool.life.fish.map((f) => ({ x: f.x
 }
 
 check('no GPU or script errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+
+// Without WebGPU the page shows a still of the pool and says what it needs.
+{
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: 'delete Navigator.prototype.gpu;' });
+  await send('Page.navigate', { url: `${BASE}/` });
+  let text = null;
+  for (let i = 0; i < 60 && !text; i++) {
+    await sleep(100);
+    text = await evaluate(`(() => {
+      const f = document.querySelector('.fallback');
+      return f && !f.hidden && f.classList.contains('has-still') ? f.querySelector('.fallback__text').textContent : null;
+    })()`).catch(() => null);
+  }
+  check('without WebGPU it shows a still and says why', !!text && text.includes('WebGPU'), text ?? 'no still');
+}
+
 ws.close();
 chrome.kill();
 process.exit(failed ? 1 : 0);

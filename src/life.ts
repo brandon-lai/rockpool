@@ -166,6 +166,11 @@ export class Life {
     this.spawnWeeds();
   }
 
+  /** True while a fish has come over to look at a still hand. */
+  get inspecting() {
+    return this.fish.some((f) => f.mode === 'inspect');
+  }
+
   // ------------------------------------------------------------ placement
 
   private poolPoint(minDepth: number, maxDepth = 1, tries = 400): [number, number] | null {

@@ -7,13 +7,29 @@
     <meta name="theme-color" content="#3b4a46" />
     <title>Tidepool</title>
     <meta name="description" content="A tide pool on the shore, seen from above. Blennies dart for cover and come back to inspect a still hand, hermit crabs pull into their shells, anemones close when touched, and the sea surges in through the gully. Scroll to turn the tide. A real-time WebGPU piece." />
+    <link rel="canonical" href="https://rockpool-tide.vercel.app/" />
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Tidepool" />
+    <meta property="og:url" content="https://rockpool-tide.vercel.app/" />
     <meta property="og:title" content="Tidepool" />
     <meta property="og:description" content="A living tide pool in WebGPU. Scroll to turn the tide." />
-    <meta property="og:image" content="/og.jpg" />
+    <meta property="og:image" content="https://rockpool-tide.vercel.app/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A tide pool from above in late afternoon light: clear water over pink and green rock, with small fish, anemones and a sea star." />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Tidepool" />
+    <meta name="twitter:description" content="A living tide pool in WebGPU. Scroll to turn the tide." />
+    <meta name="twitter:image" content="https://rockpool-tide.vercel.app/og.jpg" />
+    <meta name="twitter:image:alt" content="A tide pool from above in late afternoon light: clear water over pink and green rock, with small fish, anemones and a sea star." />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="stylesheet" href="/src/style.css" />
+    <script>
+      // Before first paint, so ?clean and ?embed never flash the title.
+      if (/[?&](clean|embed)(=|&|$)/.test(location.search)) document.documentElement.classList.add('is-clean');
+    </script>
+    <noscript><style>.chrome__loading { display: none; }</style></noscript>
   </head>
   <body>
     <div class="about">
@@ -23,16 +39,27 @@
     <canvas class="canvas" role="img" aria-label="A tide pool from above: clear water over pink and green rock, with small fish, hermit crabs, anemones and sea stars, and the sea breaking on the rocks beyond."></canvas>
     <header class="chrome">
       <p class="chrome__title">Tidepool</p>
-      <p class="chrome__copy">
+      <p class="chrome__loading" aria-hidden="true">Filling the pool.</p>
+      <p class="chrome__copy" data-hint="tide">
         <span class="chrome__tide">Low tide</span>, <time class="chrome__time">10:00</time>.
-        <span class="chrome__hint chrome__hint--wheel">Scroll to turn the tide.</span>
-        <span class="chrome__hint chrome__hint--touch">Swipe with two fingers to turn the tide.</span>
+        <span class="chrome__hints">
+          <span class="chrome__hint chrome__hint--wheel">Scroll to turn the tide.</span>
+          <span class="chrome__hint chrome__hint--touch">Swipe with two fingers to turn the tide.</span>
+          <span class="chrome__hint chrome__hint--still">Hold still in the water and a fish will come to look.</span>
+        </span>
       </p>
       <button class="chrome__sound" type="button" aria-pressed="false" aria-label="Turn sound on">
         <span class="chrome__bar"></span><span class="chrome__bar"></span><span class="chrome__bar"></span><span class="chrome__bar"></span>
       </button>
     </header>
-    <p class="fallback" hidden>Tidepool needs WebGPU. Try a recent Chrome, Edge or Safari.</p>
+    <noscript><p class="fallback__note">Tidepool is drawn live in the browser, so it needs JavaScript and WebGPU.</p></noscript>
+    <div class="fallback" hidden>
+      <p class="fallback__title">Tidepool</p>
+      <div class="fallback__note">
+        <p class="fallback__text" aria-live="polite">Tidepool needs WebGPU. Try a recent Chrome, Edge or Safari.</p>
+        <button class="fallback__action" type="button">Copy link</button>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
