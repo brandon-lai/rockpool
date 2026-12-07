@@ -87,7 +87,9 @@ struct SceneOut {
 
 fn sceneOut(color: vec3f, world: vec3f) -> SceneOut {
   var o: SceneOut;
-  o.color = vec4f(color, 1.0);
+  // Kept under half-float's limit: one overflowing pixel would smear across
+  // the bloom.
+  o.color = vec4f(min(color, vec3f(60000.0)), 1.0);
   o.dist = vec4f(length(world - frame.camera.xyz), 0.0, 0.0, 1.0);
   return o;
 }

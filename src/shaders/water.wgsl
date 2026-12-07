@@ -1,12 +1,24 @@
 // Composites the water over the lit scene: finds the surface along each
 // view ray, then mixes the refracted scene below (absorbed and hazed by the
 // depth of water it crossed) with reflected sky and rock, sun glints, foam
-// and, at night, glowing plankton.
+// and, at night, glowing plankton. Ink clouds hang in the water between the
+// surface and whatever is below.
+
+struct InkPuff {
+  a: vec4f, // centre xyz, radius
+  b: vec4f, // optical depth through the middle, tint 0..1, seed, unused
+}
+
+struct Inks {
+  count: vec4f,
+  puffs: array<InkPuff, 16>,
+}
 
 @group(1) @binding(0) var sceneColor: texture_2d<f32>;
 @group(1) @binding(1) var sceneDist: texture_2d<f32>;
 @group(1) @binding(2) var shadowMap: texture_depth_2d;
 @group(1) @binding(3) var shadowSampler: sampler_comparison;
+@group(1) @binding(4) var<uniform> inks: Inks;
 
 struct VsOut {
   @builtin(position) position: vec4f,
@@ -77,6 +89,52 @@ fn foamPattern(p: vec2f, t: f32) -> vec2f {
   return vec2f(clamp(lace * 0.85 + streaks * 0.4 + grain * 0.14 - 0.15, 0.0, 1.0), warp);
 }
 
+fn erfish(x: f32) -> f32 {
+  return tanh(1.2 * x);
+}
+
+// How much the ink clouds along a stretch of the ray hide (w) and their
+// colour (rgb): each is a soft, billowing blob, its depth integrated over the
+// part of the ray that is in the water.
+fn inkAlong(p: vec3f, d: vec3f, span: f32, light: vec3f) -> vec4f {
+  let count = min(i32(inks.count.x), 16);
+  var tau = 0.0;
+  var purple = 0.0;
+  var grain = 0.0;
+  let t = frame.camera.w;
+  for (var i = 0; i < count; i++) {
+    let puff = inks.puffs[i];
+    let c = puff.a.xyz;
+    let r = puff.a.w;
+    let tc = dot(c - p, d);
+    let off = (p + d * tc - c) / r;
+    let d2 = dot(off, off);
+    if (d2 > 7.0) {
+      continue;
+    }
+    // Billows: the edge pushed in and out, and wisps drawn out of it.
+    let w = off.xz * 1.4 + vec2f(puff.b.z, puff.b.z * 0.7);
+    let billow = fbm3(w + vec2f(t * 0.07, -t * 0.05));
+    let wisp = vnoise(w * 3.1 - t * 0.11);
+    let shape = exp(-d2 * (1.6 - 1.25 * billow)) * (0.55 + 0.9 * wisp);
+    let held = 0.5 * (erfish((span - tc) / r) - erfish(-tc / r));
+    let k = puff.b.x * shape * max(held, 0.0);
+    tau += k;
+    purple += k * puff.b.y;
+    grain += k * (billow + 0.5 * wisp);
+  }
+  if (tau < 1e-3) {
+    return vec4f(0.0);
+  }
+  let tint = purple / tau;
+  let cover = 1.0 - exp(-tau);
+  // Sunlight catches the billows on top, and the thickest ink swallows it,
+  // so the cloud reads as smoke over a bright floor or a shadowed one.
+  let sepia = mix(vec3f(0.13, 0.085, 0.055), vec3f(0.2, 0.06, 0.26), tint);
+  let lit = sepia * (0.35 + 0.8 * grain / tau) * (1.0 - 0.5 * cover * cover);
+  return vec4f(lit * (light * 0.85 + 0.03), cover);
+}
+
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4f {
   let px = vec2i(in.position.xy);
@@ -144,7 +202,12 @@ fn fs(in: VsOut) -> @location(0) vec4f {
   let glint = frame.sunColor.rgb * frame.sunColor.w * shadow * 0.6 *
     (ggx(n, view, frame.sunDir.xyz, 0.035) * 0.6 + ggx(n, view, frame.sunDir.xyz, 0.09) * 0.12 + ggx(n, view, frame.sunDir.xyz, 0.22) * 0.04);
 
-  var color = (1.0 - fresnel) * (seen * transmit + haze) + fresnel * reflection + glint;
+  var under = seen * transmit + haze;
+  if (inks.count.x > 0.5) {
+    let ink = inkAlong(p, bent, span, light);
+    under = mix(under, ink.rgb + haze * 0.4, ink.w);
+  }
+  var color = (1.0 - fresnel) * under + fresnel * reflection + glint;
 
   // Foam: from the simulation, around the outer rocks and on the surge.
   let terrainH = terrainHeight(p.xz);

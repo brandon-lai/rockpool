@@ -1,4 +1,5 @@
 import { CAUSTIC, EMBED, MESH, SHADOW, SIM, TERRAIN, wgslConstants } from './config';
+import { INK_FLOATS } from './creatures/ink';
 import type { Kind, Layouts } from './kind';
 import utilCode from './shaders/util.wgsl?raw';
 import frameCode from './shaders/frame.wgsl?raw';
@@ -9,9 +10,11 @@ import terrainCode from './shaders/terrain.wgsl?raw';
 import causticsCode from './shaders/caustics.wgsl?raw';
 import waterCode from './shaders/water.wgsl?raw';
 import postCode from './shaders/post.wgsl?raw';
+import creatureCode from './shaders/creature.wgsl?raw';
 
 export const PRELUDE = wgslConstants() + utilCode;
 export const SCENE_PRELUDE = PRELUDE + frameCode + lightingCode;
+export const CREATURE_PRELUDE = SCENE_PRELUDE + creatureCode;
 
 export const FRAME_FLOATS = 96;
 export const SIM_FLOATS = 88;
@@ -32,12 +35,15 @@ export class Renderer {
   readonly layouts: Layouts;
   readonly frameData = new Float32Array(FRAME_FLOATS);
   readonly simData = new Float32Array(SIM_FLOATS);
+  /** Ink clouds in the water, written by the creatures each frame. */
+  readonly inkData = new Float32Array(INK_FLOATS);
   kinds: Kind[] = [];
   width = 1;
   height = 1;
 
   private frameBuffer: GPUBuffer;
   private simBuffer: GPUBuffer;
+  private inkBuffer: GPUBuffer;
   private terrainTexture: Target;
   private surfaceA: Target;
   private surfaceB: Target;
@@ -96,6 +102,7 @@ export class Renderer {
     const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
     this.frameBuffer = d.createBuffer({ label: 'frame', size: FRAME_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.simBuffer = d.createBuffer({ label: 'sim', size: SIM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.inkBuffer = d.createBuffer({ label: 'ink', size: INK_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
     const tex = (label: string, size: [number, number], format: GPUTextureFormat, usage: number): Target => {
       const texture = d.createTexture({ label, size, format, usage });
@@ -281,6 +288,7 @@ export class Renderer {
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
         { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'comparison' } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
       ],
     });
     this.waterPipeline = d.createRenderPipeline({
@@ -401,6 +409,7 @@ export class Renderer {
         { binding: 1, resource: this.sceneDist.view },
         { binding: 2, resource: this.shadowMap.view },
         { binding: 3, resource: this.compareSampler },
+        { binding: 4, resource: { buffer: this.inkBuffer } },
       ],
     });
     const postGroup = (buffer: GPUBuffer, source: GPUTextureView, bloom: GPUTextureView) =>
@@ -458,6 +467,7 @@ export class Renderer {
     const d = this.device;
     d.queue.writeBuffer(this.frameBuffer, 0, this.frameData);
     d.queue.writeBuffer(this.simBuffer, 0, sim.data);
+    d.queue.writeBuffer(this.inkBuffer, 0, this.inkData);
     this.writePost(time, exposure);
     for (const k of this.kinds) k.upload();
 

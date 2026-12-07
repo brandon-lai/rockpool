@@ -8,16 +8,6 @@ struct Star {
 
 @group(2) @binding(0) var<storage, read> stars: array<Star>;
 
-fn tangentBasis(up: vec3f) -> mat2x3f {
-  var refAxis = vec3f(0.0, 0.0, 1.0);
-  if (abs(up.z) > 0.9) {
-    refAxis = vec3f(1.0, 0.0, 0.0);
-  }
-  let t1 = normalize(cross(up, refAxis));
-  let t2 = cross(up, t1);
-  return mat2x3f(t1, t2);
-}
-
 fn arm(theta: f32, rot: f32) -> f32 {
   return pow(0.5 + 0.5 * cos(5.0 * (theta - rot)), 1.7);
 }

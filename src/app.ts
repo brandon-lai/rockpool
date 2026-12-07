@@ -102,7 +102,8 @@ export class App {
     await this.renderer.buildTerrain();
     if (this.disposed) return;
     this.ground = new Ground(this.renderer.heights!);
-    this.life = new Life(this.renderer, this.ground, seed);
+    this.life = await Life.create(this.renderer, this.ground, seed);
+    if (this.disposed) return;
     this.bindInput();
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.loop);

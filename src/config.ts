@@ -32,7 +32,25 @@ export const SHADOW = {
   half: 4.6,
 };
 
-export const COUNTS = { fish: 7, crabs: 4, anemones: 13, stars: 3, weeds: 84 };
+export const COUNTS = {
+  fish: 7,
+  crabs: 4,
+  anemones: 13,
+  stars: 3,
+  weeds: 84,
+  // Added later; they spawn after the residents above.
+  moreStars: EMBED ? 2 : 4,
+  octopus: EMBED ? 1 : 2,
+  puffers: EMBED ? 1 : 2,
+  fry: EMBED ? 8 : 14,
+  shoreCrabs: EMBED ? 2 : 4,
+  prawns: EMBED ? 6 : 10,
+  fanWorms: EMBED ? 8 : 14,
+  urchins: EMBED ? 5 : 9,
+  slugs: EMBED ? 3 : 5,
+  brittleStars: EMBED ? 2 : 4,
+  shells: EMBED ? 20 : 36,
+};
 
 export const MESH = {
   terrain: (EMBED ? [320, 234] : [640, 468]) as readonly [number, number],
