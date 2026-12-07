@@ -10,6 +10,7 @@ import { COUNTS, MESH } from '../config';
 import { gridPart, type Kind, type MeshData } from '../kind';
 import { clamp, damp, lerp, wrapAngle, type Vec3 } from '../math';
 import code from '../shaders/slug.wgsl?raw';
+import { clearOf, footprints } from './footprints';
 import type { Habitat, Point, Senses, Species } from './habitat';
 import type { SpeciesDef } from './registry';
 
@@ -160,7 +161,7 @@ class Slugs implements Species {
     for (let pass = 0; pass < 3; pass++) {
       for (let t = 0; t < 300; t++) {
         const p = h.poolPoint(hare ? 0.07 : 0.04, hare ? 0.35 : 0.26, 1);
-        if (!p || g.normal(p[0], p[1], 0.05)[1] < 0.88) continue;
+        if (!p || g.normal(p[0], p[1], 0.05)[1] < 0.88 || !clearOf(h, p[0], p[1], hare ? 0.12 : 0.06)) continue;
         if (this.all.some((o) => Math.hypot(o.x - p[0], o.z - p[1]) < 0.35)) continue;
         if (pass < 2 && !EYES.slice(0, 2 - pass).every((eye) => inView(g, p[0], p[1], eye))) continue;
         return p;
@@ -412,12 +413,20 @@ class Slugs implements Species {
     h.ink.puff(x, Math.min(o.y + o.L * 0.15, -size * 0.4), z, Math.cos(back) * 0.05, Math.sin(back) * 0.05, size, first ? 1 : 0.8, 1);
   }
 
-  /** Water deep enough ahead, over rock gentle enough to glide on. */
+  /**
+   * Water deep enough ahead, over rock gentle enough to glide on, and not
+   * into an anemone or anything else fixed there (moving away is always fine).
+   */
   private clear(x: number, z: number, angle: number, look: number) {
     const g = this.h.ground;
     const ax = x + Math.cos(angle) * look;
     const az = z + Math.sin(angle) * look;
-    return g.inPool(ax, az, MIN_DEPTH) && g.normal(ax, az, 0.03)[1] > 0.75;
+    if (!g.inPool(ax, az, MIN_DEPTH) || g.normal(ax, az, 0.03)[1] <= 0.75) return false;
+    for (const f of footprints(this.h)) {
+      const after = Math.hypot(f.x - ax, f.z - az);
+      if (after < f.r + 0.02 && after < Math.hypot(f.x - x, f.z - z)) return false;
+    }
+    return true;
   }
 
   /** Which way to turn to keep off another slug just ahead, or 0. */

@@ -10,6 +10,7 @@ import { COUNTS, MESH } from '../config';
 import { gridPart, type Kind, type MeshData } from '../kind';
 import { clamp, damp, lerp, wrapAngle } from '../math';
 import code from '../shaders/brittlestar.wgsl?raw';
+import { clearOf } from './footprints';
 import type { Habitat, Point, Senses, Species } from './habitat';
 import type { SpeciesDef } from './registry';
 import { EYES, inView } from './slug';
@@ -135,7 +136,7 @@ class BrittleStars implements Species {
     for (let pass = 0; pass < 4; pass++) {
       for (let t = 0; t < 500; t++) {
         const p = h.poolPoint(pass < 2 ? 0.22 : 0.08, 0.5, 1);
-        if (!p || h.walls(p[0], p[1], 0.09, 0.04) < (pass < 3 ? 3 : 2)) continue;
+        if (!p || h.walls(p[0], p[1], 0.09, 0.04) < (pass < 3 ? 3 : 2) || (pass < 3 && !clearOf(h, p[0], p[1], 0.08))) continue;
         if (this.all.some((o) => Math.hypot(o.den[0] - p[0], o.den[1] - p[1]) < 0.4)) continue;
         if (pass < 2 && !EYES.slice(0, 2 - pass).every((eye) => inView(g, p[0], p[1], eye))) continue;
         return p;
@@ -169,7 +170,7 @@ class BrittleStars implements Species {
       const d = lerp(0.12, 0.4, h.random());
       const x = o.den[0] + Math.cos(a) * d;
       const z = o.den[1] + Math.sin(a) * d;
-      if (!g.inPool(x, z, deep) || g.normal(x, z, 0.05)[1] < 0.85 || h.walls(x, z, 0.12, 0.04) > 1) continue;
+      if (!g.inPool(x, z, deep) || g.normal(x, z, 0.05)[1] < 0.85 || h.walls(x, z, 0.12, 0.04) > 1 || !clearOf(h, x, z, o.La * 0.6)) continue;
       if (h.clearRun(o.den[0], o.den[1], a, d, 0.02) < d - 0.05) continue;
       if (this.all.some((q) => q !== o && Math.hypot(q.target[0] - x, q.target[1] - z) < 0.25)) continue;
       return [x, z];

@@ -170,6 +170,8 @@ const fishState = () => evaluate(`window.rockpool.life.fish.map((f) => ({ x: f.x
     'shore crabs': `c.mode === 'dash'`,
     urchins: `c.alarm > 0`,
     fanWorms: `c.state === 'snap' || c.state === 'hidden'`,
+    slugs: `['retract', 'swim', 'flee'].includes(c.mode)`,
+    brittleStars: `c.mode === 'tuck' || c.mode === 'flee'`,
   };
   const present = await evaluate(`window.rockpool.life.species.map((s) => [s.kind.label, s.all.length])`);
   const missing = Object.keys(REACTS).filter((label) => !present.some(([l, n]) => l === label && n > 0));
