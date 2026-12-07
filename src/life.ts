@@ -1,5 +1,5 @@
 import { COUNTS } from './config';
-import { footprints } from './creatures/footprints';
+import { footprints, pathClear, stepClear } from './creatures/footprints';
 import { Habitat, MOUTH, type Drop, type Point, type Senses, type Species } from './creatures/habitat';
 import { Ink } from './creatures/ink';
 import { SPECIES } from './creatures/registry';
@@ -655,10 +655,13 @@ export class Life {
       if (speed > 0) {
         const nx = c.x + Math.cos(c.heading) * speed * dt;
         const nz = c.z + Math.sin(c.heading) * speed * dt;
-        if (this.ground.inPool(nx, nz, 0.025)) {
+        if (!this.ground.inPool(nx, nz, 0.025)) {
+          c.target = this.crabTarget(c);
+        } else if (stepClear(this.habitat, c.x, c.z, nx, nz, c.size * 0.6)) {
           c.x = nx;
           c.z = nz;
-        } else {
+        } else if (!pathClear(this.habitat, c.x, c.z, c.target[0], c.target[1], c.size * 0.6)) {
+          // Walked up to an anemone or a settled neighbour: go round it.
           c.target = this.crabTarget(c);
         }
         c.gait += dt * speed * 140;
@@ -683,7 +686,7 @@ export class Life {
       const r = 0.15 + this.random() * 0.5;
       const x = c.x + Math.cos(a) * r;
       const z = c.z + Math.sin(a) * r;
-      if (this.ground.inPool(x, z, 0.03)) return [x, z];
+      if (this.ground.inPool(x, z, 0.03) && (t > 20 || pathClear(this.habitat, c.x, c.z, x, z, c.size * 0.6))) return [x, z];
     }
     return [c.x, c.z];
   }

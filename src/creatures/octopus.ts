@@ -7,6 +7,7 @@ import { COUNTS } from '../config';
 import { gridPart, type Kind, type MeshData } from '../kind';
 import { clamp, damp, lerp, wrapAngle, type Vec3 } from '../math';
 import code from '../shaders/octopus.wgsl?raw';
+import { clearOf, slide } from './footprints';
 import type { Habitat, Point, Senses, Species } from './habitat';
 import type { SpeciesDef } from './registry';
 
@@ -24,6 +25,8 @@ interface Octopus {
   seed: number;
   mode: Mode;
   timer: number;
+  /** Seconds a crawl has been blocked. */
+  stall: number;
   den: Point;
   target: Point;
   speed: number;
@@ -68,8 +71,10 @@ class Octopuses implements Species {
     const g = h.ground;
     for (let k = 0; k < kind.capacity; k++) {
       const variety = k % 2;
-      // Each takes a den well apart from the others'.
-      const dens = h.shelters.filter((s) => this.all.every((o) => Math.hypot(o.den[0] - s[0], o.den[1] - s[1]) > 0.9));
+      // Each takes a den well apart from the others', and out from under the anemones.
+      const apart = h.shelters.filter((s) => this.all.every((o) => Math.hypot(o.den[0] - s[0], o.den[1] - s[1]) > 0.9));
+      const open = apart.filter((s) => clearOf(h, s[0], s[1], 0.1));
+      const dens = open.length ? open : apart;
       const den = dens.length ? dens[Math.floor(h.random() * dens.length)] : (h.poolPoint(0.12) ?? [0, 0.5]);
       const R = variety === 0 ? lerp(0.085, 0.1, h.random()) : lerp(0.048, 0.056, h.random());
       this.all.push({
@@ -84,6 +89,7 @@ class Octopuses implements Species {
         seed: h.random() * 50,
         mode: 'den',
         timer: 4 + h.random() * 10,
+        stall: 0,
         den,
         target: den,
         speed: 0,
@@ -257,14 +263,21 @@ class Octopuses implements Species {
       // Jetting, it only moves once it has turned round.
       const go = o.mode === 'jet' ? clamp(1 - Math.abs(turning) / 1.2, 0, 1) : clamp(1 - Math.abs(turning) / 2, 0.2, 1);
       const step = o.speed * go * dt;
-      const nx = o.x + Math.cos(travel) * step;
-      const nz = o.z + Math.sin(travel) * step;
-      if (g.inPool(nx, nz, 0.06)) {
+      let nx = o.x + Math.cos(travel) * step;
+      let nz = o.z + Math.sin(travel) * step;
+      // On the rock it goes round an anemone or an urchin, though it flows
+      // over a fan worm (which snaps shut as it comes).
+      if (o.mode !== 'jet') [nx, nz] = slide(h, o.x, o.z, nx, nz, o.R * 0.4, 0.03);
+      const blocked = step > 1e-6 && nx === o.x && nz === o.z;
+      o.stall = blocked ? o.stall + dt : 0;
+      if (g.inPool(nx, nz, 0.06) && !blocked) {
         o.x = nx;
         o.z = nz;
         o.crawlPhase += (step / o.L) * 9;
-      } else if (o.mode === 'crawl') {
-        o.target = o.den;
+      } else if (o.mode === 'crawl' && (!blocked || o.stall > 0.6)) {
+        // Hemmed in: home, or if it was going home, somewhere else first.
+        o.target = Math.hypot(o.target[0] - o.den[0], o.target[1] - o.den[1]) > 0.01 ? o.den : this.forage(o);
+        o.stall = 0;
       } else if (o.mode === 'jet') {
         o.jetAge = Math.max(o.jetAge, 1.6);
       }
@@ -331,7 +344,7 @@ class Octopuses implements Species {
       const r = 0.25 + h.random() * 0.55;
       const x = o.den[0] + Math.cos(a) * r;
       const z = o.den[1] + Math.sin(a) * r;
-      if (h.ground.inPool(x, z, 0.08)) return [x, z];
+      if (h.ground.inPool(x, z, 0.08) && clearOf(h, x, z, o.R)) return [x, z];
     }
     return o.den;
   }

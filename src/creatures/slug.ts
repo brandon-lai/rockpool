@@ -10,7 +10,7 @@ import { COUNTS, MESH } from '../config';
 import { gridPart, type Kind, type MeshData } from '../kind';
 import { clamp, damp, lerp, wrapAngle, type Vec3 } from '../math';
 import code from '../shaders/slug.wgsl?raw';
-import { clearOf, footprints } from './footprints';
+import { clearOf, footprints, stepClear } from './footprints';
 import type { Habitat, Point, Senses, Species } from './habitat';
 import type { SpeciesDef } from './registry';
 
@@ -323,7 +323,12 @@ class Slugs implements Species {
       const step = o.speed * dt;
       const nx = o.x + Math.cos(o.heading) * step;
       const nz = o.z + Math.sin(o.heading) * step;
-      if (g.inPool(nx, nz, free ? 0.04 : MIN_DEPTH) && (free || g.normal(nx, nz, 0.03)[1] > 0.72)) {
+      // A swim can end on a wall too steep to glide on; from there it may
+      // still creep anywhere no steeper, so it works its way back down.
+      const steepNow = !free && g.normal(o.x, o.z, 0.03)[1] <= 0.72;
+      const slope = g.normal(nx, nz, 0.03)[1];
+      const creep = (slope > 0.72 || (steepNow && slope >= g.normal(o.x, o.z, 0.03)[1])) && stepClear(h, o.x, o.z, nx, nz, 0.02);
+      if (g.inPool(nx, nz, free ? 0.04 : MIN_DEPTH) && (free || creep)) {
         o.x = nx;
         o.z = nz;
       } else {

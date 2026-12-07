@@ -12,6 +12,7 @@ import { COUNTS } from '../config';
 import { gridPart, type Kind, type MeshData } from '../kind';
 import { clamp, damp, lerp, wrapAngle, type Vec3 } from '../math';
 import code from '../shaders/shorecrab.wgsl?raw';
+import { clearOf, pathClear, slide } from './footprints';
 import type { Habitat, Point, Senses, Species } from './habitat';
 import type { SpeciesDef } from './registry';
 
@@ -338,11 +339,13 @@ class ShoreCrabs implements Species {
       c.heading = wrapAngle(c.heading + clamp(turning, -turnRate * dt, turnRate * dt));
       c.turnRate = lerp(c.turnRate, wrapAngle(c.heading - old) / Math.max(dt, 1e-4), damp(12, dt));
       c.speed = lerp(c.speed, speed, damp(accel, dt));
-      const nx = c.x + Math.cos(c.travel) * c.speed * dt;
-      const nz = c.z + Math.sin(c.travel) * c.speed * dt;
-      let moved = 0;
-      if (c.speed > 1e-4 && this.walkable(nx, nz)) {
-        moved = Math.hypot(nx - c.x, nz - c.z);
+      // Round an anemone or an urchin in the way, not through it.
+      const [nx, nz] = slide(this.h, c.x, c.z, c.x + Math.cos(c.travel) * c.speed * dt, c.z + Math.sin(c.travel) * c.speed * dt, c.w * 0.5);
+      let mx = 0;
+      let mz = 0;
+      if (c.speed > 1e-4 && (nx !== c.x || nz !== c.z) && this.walkable(nx, nz)) {
+        mx = nx - c.x;
+        mz = nz - c.z;
         c.x = nx;
         c.z = nz;
       } else if (c.speed > 1e-4) {
@@ -376,8 +379,8 @@ class ShoreCrabs implements Species {
       // goes forward, so the phase follows the distance walked.
       const ch = Math.cos(c.heading);
       const sh = Math.sin(c.heading);
-      const vx = (Math.cos(c.travel) * moved) / Math.max(dt, 1e-4);
-      const vz = (Math.sin(c.travel) * moved) / Math.max(dt, 1e-4);
+      const vx = mx / Math.max(dt, 1e-4);
+      const vz = mz / Math.max(dt, 1e-4);
       c.vel[0] = lerp(c.vel[0], (vx * ch + vz * sh) / c.w, damp(14, dt));
       c.vel[1] = lerp(c.vel[1], (-vx * sh + vz * ch) / c.w, damp(14, dt));
       const motion = Math.max(Math.hypot(c.vel[0], c.vel[1]), Math.abs(c.turnRate) * 0.9);
@@ -523,35 +526,48 @@ class ShoreCrabs implements Species {
       const d = Math.hypot(x - c.x, z - c.z);
       if (d < 0.08) continue;
       const ht = g.height(x, z);
-      if (ht < -0.09 || ht > 0.05 || g.normal(x, z, 0.04)[1] < 0.75) continue;
-      let clear = true;
+      if (ht < -0.09 || ht > 0.05 || g.normal(x, z, 0.04)[1] < 0.75 || !clearOf(h, x, z, c.w)) continue;
+      let clear = pathClear(h, c.x, c.z, x, z, c.w * 0.5);
       for (let s = 1; s <= 6 && clear; s++) clear = this.walkable(lerp(c.x, x, s / 6), lerp(c.z, z, s / 6));
       if (clear) return [x, z];
     }
     return null;
   }
 
-  /** A spot at the waterline, near an edge, with water close by and the others well apart. */
+  /**
+   * A spot at the waterline, near an edge, with water close by and the others
+   * well apart. Where the shore is crowded, the later crabs settle for less
+   * room rather than somewhere they could never walk from.
+   */
   private findHome(): Point {
     const h = this.h;
     const g = h.ground;
-    let best: Point | null = null;
-    let score = -Infinity;
-    for (let t = 0; t < 40; t++) {
-      const p = h.rockPoint(-0.06, 0.045, 300, (x, z) => {
-        if (g.normal(x, z, 0.04)[1] < 0.8) return false;
-        if (this.all.some((c) => Math.hypot(c.home[0] - x, c.home[1] - z) < 0.6)) return false;
-        return h.near(x, z, -0.1, 0.3);
-      });
-      if (!p) continue;
-      const sc = h.walls(p[0], p[1], 0.2, 0.05) * 0.5 - Math.abs(g.height(...p) + 0.01) * 20 + h.random();
-      if (sc > score) {
-        score = sc;
-        best = p;
+    const passes: [apart: number, room: number, wet: boolean][] = [
+      [0.6, 0.12, true],
+      [0.4, 0.1, true],
+      [0.25, 0.08, false],
+    ];
+    for (const [apart, room, wet] of passes) {
+      let best: Point | null = null;
+      let score = -Infinity;
+      for (let t = 0; t < 40; t++) {
+        const p = h.rockPoint(-0.06, 0.045, 300, (x, z) => {
+          if (g.normal(x, z, 0.04)[1] < 0.8) return false;
+          if (this.all.some((c) => Math.hypot(c.home[0] - x, c.home[1] - z) < apart)) return false;
+          return clearOf(h, x, z, room) && (!wet || h.near(x, z, -0.1, 0.3));
+        });
+        if (!p) continue;
+        const sc = h.walls(p[0], p[1], 0.2, 0.05) * 0.5 - Math.abs(g.height(...p) + 0.01) * 20 + h.random();
+        if (sc > score) {
+          score = sc;
+          best = p;
+        }
       }
+      if (best) return best;
     }
-    return best ?? h.rockPoint(-0.12, 0.05) ?? h.poolPoint(0.02) ?? [0, 0.5];
+    return h.rockPoint(-0.08, 0.045, 600, (x, z) => clearOf(h, x, z, 0.08)) ?? h.rockPoint(-0.12, 0.05) ?? h.poolPoint(0.02) ?? [0, 0.5];
   }
+
 
   private pack() {
     const out = this.kind.data;

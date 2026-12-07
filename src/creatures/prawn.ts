@@ -12,6 +12,7 @@ import { COUNTS } from '../config';
 import { gridPart, type Kind, type MeshData } from '../kind';
 import { clamp, damp, lerp, smoothstep, wrapAngle } from '../math';
 import prawnCode from '../shaders/prawn.wgsl?raw';
+import { clearOf, exitPoint, stepClear } from './footprints';
 import type { Habitat, Point, Senses, Species } from './habitat';
 import type { SpeciesDef } from './registry';
 
@@ -101,7 +102,9 @@ class Prawns implements Species {
     private readonly h: Habitat,
   ) {
     const g = h.ground;
-    const shelters = h.shelters.length ? h.shelters : [h.poolPoint(0.1) ?? [0, 0.4]];
+    // Shelters out from under the anemones, unless there are none.
+    const open = h.shelters.filter((s) => clearOf(h, s[0], s[1], 0.04));
+    const shelters = open.length ? open : h.shelters.length ? h.shelters : [h.poolPoint(0.1) ?? [0, 0.4]];
     const first = Math.floor(h.random() * shelters.length);
     let pair: Point | null = null;
     for (let k = 0; k < kind.capacity; k++) {
@@ -279,10 +282,12 @@ class Prawns implements Species {
         case 'rest':
           q.timer -= dt;
           lift = 0.125;
+          if (this.walkOff(q)) break;
           if (q.timer <= 0) this.next(q, night);
           break;
         case 'pick':
           q.timer -= dt;
+          if (this.walkOff(q)) break;
           pick = 1;
           lift = 0.12;
           pitch = -0.06;
@@ -430,7 +435,8 @@ class Prawns implements Species {
       if (q.mode !== 'flip' && speed > 0) {
         const nx = q.x + Math.cos(q.heading) * speed * dt;
         const nz = q.z + Math.sin(q.heading) * speed * dt;
-        if (g.inPool(nx, nz, swim > 0.5 ? 0.03 : DEPTH) && (swim > 0.5 || g.normal(nx, nz, 0.015)[1] > 0.55)) {
+        const onFoot = swim <= 0.5;
+        if (g.inPool(nx, nz, onFoot ? DEPTH : 0.03) && (!onFoot || (g.normal(nx, nz, 0.015)[1] > 0.55 && stepClear(h, q.x, q.z, nx, nz, 0.02)))) {
           q.x = nx;
           q.z = nz;
         } else if (q.mode === 'walk' || q.mode === 'swim') {
@@ -518,6 +524,18 @@ class Prawns implements Species {
     }
   }
 
+  /** Landed on an anemone or another fixed creature (an escape flip ends anywhere): walk off it. */
+  private walkOff(q: Prawn) {
+    const g = this.h.ground;
+    const out = exitPoint(this.h, q.x, q.z, 0.02, (x, z) => g.inPool(x, z, DEPTH) && g.normal(x, z, 0.015)[1] > 0.55);
+    if (!out) return false;
+    q.mode = 'walk';
+    q.target = out;
+    q.pace = 0.035;
+    q.timer = 6;
+    return true;
+  }
+
   private swimTo(q: Prawn, to: Point, cruise: number) {
     q.mode = 'swim';
     q.target = to;
@@ -547,7 +565,7 @@ class Prawns implements Species {
       const r = Math.sqrt(h.random()) * range;
       const x = q.home[0] + Math.cos(a) * r;
       const z = q.home[1] + Math.sin(a) * r;
-      if (!g.inPool(x, z, DEPTH) || g.normal(x, z, 0.015)[1] < 0.6) continue;
+      if (!g.inPool(x, z, DEPTH) || g.normal(x, z, 0.015)[1] < 0.6 || !clearOf(h, x, z, 0.03)) continue;
       const walls = h.walls(x, z, 0.12, 0.05);
       const far = Math.hypot(x - q.x, z - q.z);
       const score = walls * 0.25 * (1 - night) - far * lerp(3, 0.5, night) + h.random() * 0.4 - (h.hunterNear(x, z, 0.2) ? 5 : 0);
