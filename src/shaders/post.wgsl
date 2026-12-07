@@ -27,7 +27,9 @@ fn vs(@builtin(vertex_index) index: u32) -> VsOut {
 }
 
 fn tap(uv: vec2f) -> vec3f {
-  return textureSampleLevel(source, postSampler, uv, 0.0).rgb;
+  let c = textureSampleLevel(source, postSampler, uv, 0.0).rgb;
+  // One non-finite pixel would otherwise bloom into a block of black.
+  return select(c, vec3f(0.0), (bitcast<vec3u>(c) & vec3u(0x7f800000u)) == vec3u(0x7f800000u));
 }
 
 @fragment

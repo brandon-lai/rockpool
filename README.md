@@ -85,6 +85,13 @@ Time of day blends keyframes (`src/look.ts`). The tide follows a
 12.42-hour cycle: it sets the swell height and how often and how hard the
 sea surges in.
 
+Pacing (`src/app.ts`): screens of 120 Hz and up draw every other refresh,
+and no more than two frames wait on the GPU, so the water never trails the
+pointer. Render resolution steps down when frames wait on the GPU, and
+back up only when the measured GPU time says the larger size fits. A slow
+frame gives the water more substeps rather than longer ones, because the
+wave step tears apart past about 5.8 ms.
+
 ## Running
 
 ```sh

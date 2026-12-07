@@ -57,8 +57,15 @@ export class App {
   private sway = [0, 0];
   private arrival: number;
   private renderScale = 1;
-  private slowFrames = 0;
-  private fastFrames = 0;
+  // adaptResolution's current window: frames, their summed interval, and
+  // the summed submit-to-done time of the frames timed so far.
+  private paceFrames = 0;
+  private paceInterval = 0;
+  private gpuTime = 0;
+  private gpuSamples = 0;
+  private roomyWindows = 0;
+  private settling = false;
+  private inFlight = 0;
 
   private surge: Surge | null = null;
   private nextSurge = 6;
@@ -269,26 +276,75 @@ export class App {
     this.raf = requestAnimationFrame(this.loop);
     const raw = (now - this.last) / 1000;
     // Cap embedded tile at ~30fps so it never fights the host page's scroll animation.
-    if (EMBED && raw < 1 / 32) return;
+    // Elsewhere, 120 Hz and faster screens draw every other refresh: a steady
+    // 60-80 fps with the GPU part idle, rather than an uneven 80-100 with it
+    // flat out, which runs hot and adds a frame or two of lag to the pointer.
+    if (raw < (EMBED ? 1 / 32 : 1 / 105)) return;
+    // Two frames in flight at most. Past that, frames queue up behind a busy
+    // GPU and the water trails the pointer by a tenth of a second.
+    if (this.inFlight >= 2) return;
     this.last = now;
     const dt = Math.min(raw, 1 / 24);
     this.adaptResolution(raw);
     this.frame(dt);
+    this.timeGpu();
   };
 
+  /** Counts the frame just submitted in flight, and times it until the GPU has finished it. */
+  private timeGpu() {
+    const start = performance.now();
+    this.inFlight++;
+    this.renderer.device.queue.onSubmittedWorkDone().then(
+      () => {
+        this.inFlight--;
+        this.gpuTime += performance.now() - start;
+        this.gpuSamples++;
+      },
+      () => this.inFlight--,
+    );
+  }
+
+  /**
+   * Render resolution follows the GPU, judged over windows of 30 frames. It
+   * steps down when frames wait on the GPU, or arrive late while it's busy
+   * (fewer pixels don't help a busy main thread). It steps back up only when
+   * the measured GPU time says the larger size still fits a frame, and lets
+   * a window pass after each change, so it doesn't hunt up and down.
+   */
   private adaptResolution(raw: number) {
-    const slowThreshold = EMBED ? 1 / 24 : 1 / 42;
-    const fastThreshold = EMBED ? 1 / 29 : 1 / 58;
-    if (raw > slowThreshold) this.slowFrames++;
-    else this.slowFrames = Math.max(0, this.slowFrames - 1);
-    if (raw < fastThreshold) this.fastFrames++;
-    else this.fastFrames = 0;
-    if (this.slowFrames > 40 && this.renderScale > 0.55) {
+    // Start-up shader compiles, hitches and a return from a hidden tab say
+    // nothing about the steady cost.
+    if (this.frameIndex < 60 || raw > 0.25) {
+      this.paceFrames = this.paceInterval = this.gpuTime = this.gpuSamples = 0;
+      return;
+    }
+    this.paceFrames++;
+    this.paceInterval += raw;
+    if (this.paceFrames < 30) return;
+    const target = EMBED ? 1 / 30 : 1 / 60;
+    const interval = this.paceInterval / this.paceFrames;
+    const timed = this.gpuSamples > 0;
+    const gpu = timed ? this.gpuTime / this.gpuSamples / 1000 : 0;
+    this.paceFrames = this.paceInterval = this.gpuTime = this.gpuSamples = 0;
+    if (this.settling) {
+      this.settling = false;
+      return;
+    }
+    const behind = gpu > 1.25 * target || (interval > 1.2 * target && (!timed || gpu > 0.8 * target));
+    const up = Math.min(1, this.renderScale * 1.1);
+    const roomy = timed && interval < 1.1 * target && gpu * (up / this.renderScale) ** 2 < target;
+    if (behind && this.renderScale > 0.55) {
       this.renderScale = Math.max(0.55, this.renderScale * 0.85);
-      this.slowFrames = 0;
-    } else if (this.fastFrames > 240 && this.renderScale < 1) {
-      this.renderScale = Math.min(1, this.renderScale * 1.1);
-      this.fastFrames = 0;
+      this.roomyWindows = 0;
+      this.settling = true;
+    } else if (roomy && this.renderScale < 1) {
+      if (++this.roomyWindows >= 2) {
+        this.renderScale = up;
+        this.roomyWindows = 0;
+        this.settling = true;
+      }
+    } else {
+      this.roomyWindows = 0;
     }
   }
 
@@ -329,11 +385,16 @@ export class App {
     });
 
     this.writeFrame(tide);
+    // The wave step tears apart above ~5.8 ms on the desktop grid (~10.5 ms
+    // on the coarser embed grid), where the sea's waves run fastest, so a
+    // slow frame takes more substeps, never longer ones. The caps cover the
+    // 1/24 s frame clamp; past them the water runs a little slow instead.
     const stepBudget = EMBED ? 0.009 : 0.0052;
-    const maxSubsteps = EMBED ? 3 : 6;
-    const substeps = Math.min(maxSubsteps, Math.max(1, Math.ceil(dt / stepBudget)));
-    this.writeSim(dt, substeps, tide);
-    this.renderer.render({ dt, substeps, data: this.renderer.simData }, this.time, this.look.exposure);
+    const maxSubsteps = EMBED ? 5 : 9;
+    const simDt = Math.min(dt, stepBudget * maxSubsteps);
+    const substeps = Math.max(1, Math.ceil(simDt / stepBudget));
+    this.writeSim(simDt, substeps, tide);
+    this.renderer.render({ dt: simDt, substeps, data: this.renderer.simData }, this.time, this.look.exposure);
     this.drops.length = 0;
     if (this.frameIndex === 1) this.renderer.device.queue.onSubmittedWorkDone().then(this.markDrawn, this.markDrawn);
     if (this.life.inspecting) this.discover('still');

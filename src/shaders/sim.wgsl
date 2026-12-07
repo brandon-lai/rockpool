@@ -182,7 +182,13 @@ fn step(@builtin(global_invocation_id) id: vec3u) {
   let foam = clamp((carried.x + churn * dt) * exp(-0.45 * dt), 0.0, 1.5);
   let glow = clamp((carried.y + churn * dt * 3.0) * exp(-0.9 * dt), 0.0, 2.0);
 
-  next[i] = vec4f(h, v, foam, glow);
+  // Backstop: a cell that has gone non-finite restarts flat, so one bad
+  // value heals in a step instead of spreading NaN through the whole pool.
+  var out = vec4f(clamp(h, -0.5, 0.5), clamp(v, -8.0, 8.0), foam, glow);
+  if (any((bitcast<vec4u>(vec4f(h, v, foam, glow)) & vec4u(0x7f800000u)) == vec4u(0x7f800000u))) {
+    out = vec4f(0.0);
+  }
+  next[i] = out;
 }
 
 @compute @workgroup_size(8, 8)

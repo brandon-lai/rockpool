@@ -63,16 +63,19 @@ fn fs(in: TerrainOut) -> SceneOut {
   let v = normalize(frame.camera.xyz - p);
   let dist = length(frame.camera.xyz - p);
 
-  // Normal from the height texture plus fine rock grain.
+  // Normal from the height texture plus fine rock grain. Forward steps of 2e
+  // span the same 8 mm as central steps of e (the grain just sits 4 mm over)
+  // and reuse the centre sample, so three noise lookups instead of five.
   var n = terrainNormal(p.xz, 0.012);
   let e = 0.004;
   let near = 1.0 - smoothstep(4.0, 10.0, dist);
+  let detail = detailHeight(p.xz);
   let dh = vec2f(
-    detailHeight(p.xz + vec2f(e, 0.0)) - detailHeight(p.xz - vec2f(e, 0.0)),
-    detailHeight(p.xz + vec2f(0.0, e)) - detailHeight(p.xz - vec2f(0.0, e)),
+    detailHeight(p.xz + vec2f(2.0 * e, 0.0)) - detail,
+    detailHeight(p.xz + vec2f(0.0, 2.0 * e)) - detail,
   ) / (2.0 * e) * 0.03 * near;
   n = normalize(n + vec3f(-dh.x, 0.0, -dh.y));
-  let cavity = clamp(0.5 + (detailHeight(p.xz) - 0.45) * 1.6, 0.0, 1.0);
+  let cavity = clamp(0.5 + (detail - 0.45) * 1.6, 0.0, 1.0);
 
   let tone = fbm(p.xz * 1.3);
   let warm = fbm3(p.xz * 0.5 + 9.0);
@@ -84,8 +87,11 @@ fn fs(in: TerrainOut) -> SceneOut {
   rock = mix(rock, weathered, smoothstep(0.45, 0.8, tone) * 0.8);
   rock *= 0.8 + grain * 0.35;
   // Thin quartz veins.
-  let vein = abs(sin(dot(p.xz, vec2f(0.6, -0.8)) * 7.0 + fbm(p.xz * 1.5) * 9.0));
-  rock = mix(rock, vec3f(0.55, 0.53, 0.5), (1.0 - smoothstep(0.0, 0.035, vein)) * smoothstep(0.55, 0.7, vnoise(p.xz * 0.9)) * 0.7);
+  let veinField = smoothstep(0.55, 0.7, vnoise(p.xz * 0.9));
+  if (veinField > 0.0) {
+    let vein = abs(sin(dot(p.xz, vec2f(0.6, -0.8)) * 7.0 + fbm(p.xz * 1.5) * 9.0));
+    rock = mix(rock, vec3f(0.55, 0.53, 0.5), (1.0 - smoothstep(0.0, 0.035, vein)) * veinField * 0.7);
+  }
   rock *= mix(0.75, 1.1, cavity);
   var albedo = rock;
   var rough = 0.7;
@@ -96,26 +102,42 @@ fn fs(in: TerrainOut) -> SceneOut {
   let under = water - p.y;
   let seaSide = 1.0 - smoothstep(-2.3, -1.3, p.z);
 
+  // Each layer below works out its noise only where its mask is above zero.
+  // The masks are broad, so whole tiles of pixels skip the work together,
+  // and a skipped layer would have mixed in at weight zero anyway.
   if (under > 0.0) {
     // Below the surface: coralline crust, red and green algae, gravel, sand.
-    let coral = smoothstep(0.55, 0.66, fbm(p.xz * 3.6 + 5.0)) * smoothstep(-0.02, -0.05, rel);
+    var coral = 0.0;
+    if (rel < -0.02) {
+      coral = smoothstep(0.55, 0.66, fbm(p.xz * 3.6 + 5.0)) * smoothstep(-0.02, -0.05, rel);
+    }
     let film = smoothstep(0.35, 0.7, fbm3(p.xz * 3.0 - 2.0));
     albedo = mix(rock * vec3f(0.75, 0.9, 0.7), vec3f(0.09, 0.11, 0.04), film * 0.65);
     let redWeed = smoothstep(0.6, 0.72, fbm(p.xz * 5.0 + 17.0)) * (1.0 - coral);
     albedo = mix(albedo, vec3f(0.18, 0.04, 0.05), redWeed * 0.8);
-    let crust = vnoise(p.xz * 40.0) * 0.6 + vnoise(p.xz * 9.0) * 0.4;
-    let pink = mix(vec3f(0.22, 0.08, 0.12), vec3f(0.42, 0.22, 0.27), crust);
-    albedo = mix(albedo, pink * mix(0.8, 1.1, cavity), coral * (1.0 - crack));
-    let peb = voronoi(p.xz * 13.0 + vec2f(fbm3(p.xz * 6.0), fbm3(p.xz * 6.0 + 3.0)) * 0.9);
-    let hue = peb.z;
-    var pebColor = mix(vec3f(0.12, 0.115, 0.11), vec3f(0.42, 0.39, 0.34), hue);
-    pebColor = mix(pebColor, vec3f(0.3, 0.18, 0.12), step(0.82, peb.w));
-    pebColor *= mix(0.85, 1.05, smoothstep(0.0, 0.3, 0.45 - peb.x));
-    let gravel = smoothstep(0.1, 0.3, -rel) * (1.0 - smoothstep(0.32, 0.48, peb.x)) * smoothstep(0.4, 0.6, fbm3(p.xz * 1.7 + 8.0));
-    albedo = mix(albedo, pebColor, gravel * (1.0 - coral) * 0.7);
-    let grains = vnoise(p.xz * 160.0) * 0.14 + 0.93;
-    let shells = step(0.86, vnoise(p.xz * 90.0)) * 0.3;
-    albedo = mix(albedo, vec3f(0.48, 0.42, 0.32) * grains + shells, sand);
+    if (coral > 0.0) {
+      let crust = vnoise(p.xz * 40.0) * 0.6 + vnoise(p.xz * 9.0) * 0.4;
+      let pink = mix(vec3f(0.22, 0.08, 0.12), vec3f(0.42, 0.22, 0.27), crust);
+      albedo = mix(albedo, pink * mix(0.8, 1.1, cavity), coral * (1.0 - crack));
+    }
+    var gravelZone = smoothstep(0.1, 0.3, -rel) * (1.0 - coral);
+    if (gravelZone > 0.0) {
+      gravelZone *= smoothstep(0.4, 0.6, fbm3(p.xz * 1.7 + 8.0));
+    }
+    if (gravelZone > 0.0) {
+      let peb = voronoi(p.xz * 13.0 + vec2f(fbm3(p.xz * 6.0), fbm3(p.xz * 6.0 + 3.0)) * 0.9);
+      let hue = peb.z;
+      var pebColor = mix(vec3f(0.12, 0.115, 0.11), vec3f(0.42, 0.39, 0.34), hue);
+      pebColor = mix(pebColor, vec3f(0.3, 0.18, 0.12), step(0.82, peb.w));
+      pebColor *= mix(0.85, 1.05, smoothstep(0.0, 0.3, 0.45 - peb.x));
+      let gravel = (1.0 - smoothstep(0.32, 0.48, peb.x)) * gravelZone;
+      albedo = mix(albedo, pebColor, gravel * 0.7);
+    }
+    if (sand > 0.0) {
+      let grains = vnoise(p.xz * 160.0) * 0.14 + 0.93;
+      let shells = step(0.86, vnoise(p.xz * 90.0)) * 0.3;
+      albedo = mix(albedo, vec3f(0.48, 0.42, 0.32) * grains + shells, sand);
+    }
     // Open sea floor: dark weed and rock.
     albedo = mix(albedo, vec3f(0.04, 0.05, 0.025) * (0.6 + tone), smoothstep(0.45, 0.8, under) * seaSide);
     albedo *= 0.7;
@@ -126,24 +148,47 @@ fn fs(in: TerrainOut) -> SceneOut {
     // Intertidal bands: green weed and barnacles low down, mussels on the
     // seaward side, dark lichen above, orange lichen on the dry tops.
     let low = 1.0 - smoothstep(0.03, 0.1, rel + (tone - 0.5) * 0.04);
-    let ulva = smoothstep(0.5, 0.62, fbm(p.xz * 3.0 + 31.0)) * (1.0 - smoothstep(0.0, 0.035, height)) * (1.0 - seaSide);
-    let b = barnacles(p.xz);
-    let barnacleZone = (1.0 - smoothstep(0.02, 0.06, height)) * smoothstep(0.35, 0.55, fbm3(p.xz * 2.5 + 1.0)) * near;
-    albedo = mix(albedo, mix(vec3f(0.42, 0.4, 0.36), vec3f(0.66, 0.64, 0.58), b.y), b.x * barnacleZone);
-    albedo = mix(albedo, vec3f(0.04, 0.035, 0.03), b.z * barnacleZone);
+    var ulva = (1.0 - smoothstep(0.0, 0.035, height)) * (1.0 - seaSide);
+    if (ulva > 0.0) {
+      ulva *= smoothstep(0.5, 0.62, fbm(p.xz * 3.0 + 31.0));
+    }
+    var barnacleZone = (1.0 - smoothstep(0.02, 0.06, height)) * near;
+    if (barnacleZone > 0.0) {
+      barnacleZone *= smoothstep(0.35, 0.55, fbm3(p.xz * 2.5 + 1.0));
+    }
+    var b = vec3f(0.0);
+    if (barnacleZone > 0.0) {
+      b = barnacles(p.xz);
+      albedo = mix(albedo, mix(vec3f(0.42, 0.4, 0.36), vec3f(0.66, 0.64, 0.58), b.y), b.x * barnacleZone);
+      albedo = mix(albedo, vec3f(0.04, 0.035, 0.03), b.z * barnacleZone);
+    }
 
-    let m = mussels(p.xz);
-    let musselZone = low * seaSide * smoothstep(0.4, 0.6, fbm3(p.xz * 1.8 + 3.0));
-    let musselColor = mix(vec3f(0.02, 0.025, 0.04), vec3f(0.1, 0.08, 0.06), smoothstep(0.75, 1.0, m.y));
-    albedo = mix(albedo, musselColor, m.x * musselZone);
+    var musselZone = low * seaSide;
+    if (musselZone > 0.0) {
+      musselZone *= smoothstep(0.4, 0.6, fbm3(p.xz * 1.8 + 3.0));
+    }
+    var m = vec2f(0.0);
+    if (musselZone > 0.0) {
+      m = mussels(p.xz);
+      let musselColor = mix(vec3f(0.02, 0.025, 0.04), vec3f(0.1, 0.08, 0.06), smoothstep(0.75, 1.0, m.y));
+      albedo = mix(albedo, musselColor, m.x * musselZone);
+    }
     albedo = mix(albedo, vec3f(0.07, 0.17, 0.03) * (0.8 + grain * 0.4), ulva * 0.85);
 
     let blackBand = smoothstep(0.04, 0.09, rel) * (1.0 - smoothstep(0.1, 0.15, rel));
     albedo = mix(albedo, albedo * 0.5, blackBand * 0.8);
-    let lichenField = smoothstep(0.55, 0.7, fbm3(p.xz * 1.6 + 11.0));
-    let lichen = smoothstep(0.62, 0.7, fbm(p.xz * 9.0)) * lichenField * smoothstep(0.13, 0.18, rel);
+    var lichen = smoothstep(0.13, 0.18, rel);
+    if (lichen > 0.0) {
+      lichen *= smoothstep(0.55, 0.7, fbm3(p.xz * 1.6 + 11.0));
+    }
+    if (lichen > 0.0) {
+      lichen *= smoothstep(0.62, 0.7, fbm(p.xz * 9.0));
+    }
     albedo = mix(albedo, vec3f(0.55, 0.32, 0.08), lichen * 0.75);
-    let pale = smoothstep(0.66, 0.74, fbm(p.xz * 7.0 - 7.0)) * smoothstep(0.15, 0.2, rel);
+    var pale = smoothstep(0.15, 0.2, rel);
+    if (pale > 0.0) {
+      pale *= smoothstep(0.66, 0.74, fbm(p.xz * 7.0 - 7.0));
+    }
     albedo = mix(albedo, vec3f(0.4, 0.4, 0.35), pale * 0.45);
 
     // Wet near the waterline and where the sea washes over.
