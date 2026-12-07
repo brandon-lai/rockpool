@@ -27,7 +27,7 @@ export class Kind {
 
   private constructor(
     private readonly device: GPUDevice,
-    label: string,
+    readonly label: string,
     mesh: MeshData,
     readonly capacity: number,
     readonly floatsPerInstance: number,

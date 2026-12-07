@@ -294,7 +294,10 @@ class Octopuses implements Species {
       const l = Math.hypot(...up) || 1;
       o.up = [up[0] / l, up[1] / l, up[2] / l];
 
-      if (o.mode === 'crawl' || o.mode === 'curious') h.hunters.push({ x: o.x, z: o.z, reach: o.L * 1.1 });
+      // Crawling, it hunts; reaching for a hand it is intent on the hand, and
+      // only a fish that swims right into it takes fright.
+      if (o.mode === 'crawl') h.hunters.push({ x: o.x, z: o.z, reach: o.L * 1.1 });
+      else if (o.mode === 'curious') h.hunters.push({ x: o.x, z: o.z, reach: o.R * 2 });
       else if (o.mode === 'jet') h.hunters.push({ x: o.x, z: o.z, reach: o.R * 4 });
     }
     this.pack();
