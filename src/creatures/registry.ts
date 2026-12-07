@@ -5,6 +5,8 @@
 import type { Kind, MeshData } from '../kind';
 import type { Habitat, Species } from './habitat';
 import { octopus } from './octopus';
+import { slugs } from './slug';
+import { brittleStars } from './brittlestar';
 
 export interface SpeciesDef {
   label: string;
@@ -16,4 +18,4 @@ export interface SpeciesDef {
   make: (kind: Kind, habitat: Habitat) => Species;
 }
 
-export const SPECIES: SpeciesDef[] = [octopus];
+export const SPECIES: SpeciesDef[] = [octopus, slugs, brittleStars];
