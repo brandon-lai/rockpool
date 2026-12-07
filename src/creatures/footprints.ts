@@ -85,13 +85,16 @@ export function exitPoint(h: Habitat, x: number, z: number, r: number, ok: (x: n
  * Where something of radius `r` stepping from (x0, z0) toward (x1, z1) ends
  * up. A step that would enter a footprint slides round its edge instead, at
  * the same pace, the way a crab skirts an anemone rather than stopping dead.
- * Where the edge is blocked both ways it stays put.
+ * Where the edge is blocked both ways it stays put, and it never slides
+ * straight back along `prev` (its last step), which would only rock it to and
+ * fro where two footprints meet.
  */
-export function slide(h: Habitat, x0: number, z0: number, x1: number, z1: number, r: number, over = 0): [number, number] {
+export function slide(h: Habitat, x0: number, z0: number, x1: number, z1: number, r: number, over = 0, prev?: readonly [number, number]): [number, number] {
   if (stepClear(h, x0, z0, x1, z1, r, over)) return [x1, z1];
   const dx = x1 - x0;
   const dz = z1 - z0;
   const len = Math.hypot(dx, dz);
+  const back = prev ? -0.2 * len * Math.hypot(prev[0], prev[1]) : 0;
   for (const f of footprints(h)) {
     if (f.r < over) continue;
     const after = Math.hypot(f.x - x1, f.z - z1);
@@ -104,6 +107,7 @@ export function slide(h: Habitat, x0: number, z0: number, x1: number, z1: number
     for (const side of [lean, -lean]) {
       const tx = x0 - oz * side * len;
       const tz = z0 + ox * side * len;
+      if (prev && (tx - x0) * prev[0] + (tz - z0) * prev[1] < back) continue;
       if (stepClear(h, x0, z0, tx, tz, r, over)) return [tx, tz];
     }
     break;

@@ -1,7 +1,8 @@
 // Every species added to the pool beyond the first residents, in the order
 // they spawn and update. The octopus goes first: it marks where it is
-// hunting, and the small prey after it keep clear. The ones fixed to the rock
-// settle before the slow creepers, so the creepers spawn clear of them.
+// hunting, and the small prey after it keep clear. The ones fixed to the rock,
+// and the shells that mark their own ground, settle before the slugs and
+// brittle stars, so those spawn clear of them.
 
 import type { Kind, MeshData } from '../kind';
 import { brittleStars } from './brittlestar';
@@ -26,4 +27,4 @@ export interface SpeciesDef {
   make: (kind: Kind, habitat: Habitat) => Species;
 }
 
-export const SPECIES: SpeciesDef[] = [octopus, puffer, shoreCrab, fry, prawn, urchins, fanWorms, slugs, brittleStars, shells];
+export const SPECIES: SpeciesDef[] = [octopus, puffer, shoreCrab, fry, prawn, urchins, fanWorms, shells, slugs, brittleStars];

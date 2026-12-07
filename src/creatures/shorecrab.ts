@@ -59,6 +59,11 @@ interface ShoreCrab {
   dash: number;
   /** Where the threat is. */
   away: Point;
+  /** Closest it has got to where it is dashing, and how long since it last got closer. */
+  best: number;
+  stuck: number;
+  /** Its last step. */
+  moved: [number, number];
   /** Seconds until a coming wave reaches it (negative: none coming). */
   brace: number;
   braceFor: number;
@@ -140,6 +145,9 @@ class ShoreCrabs implements Species {
         shake: 0,
         dash: 0,
         away: home,
+        best: 0,
+        stuck: 0,
+        moved: [0, 0],
         brace: -1,
         braceFor: 0,
         after: 'graze',
@@ -177,10 +185,12 @@ class ShoreCrabs implements Species {
       const dHand = p ? Math.hypot(p[0] - c.x, p[1] - c.z) : Infinity;
       const toHand = p ? Math.atan2(p[1] - c.z, p[0] - c.x) : 0;
 
-      // Octopuses eat crabs; so does a grabbing hand.
+      // Octopuses eat crabs; so does a grabbing hand. Pressed into its
+      // crevice already, it stays put till the octopus has gone.
       if (c.mode !== 'dash' && c.mode !== 'clamp') {
         const hunter = h.hunterNear(c.x, c.z, 0.12);
-        if (hunter) this.startle(c, [hunter.x, hunter.z]);
+        if (hunter && c.mode === 'hide') c.timer = Math.max(c.timer, 1.5);
+        else if (hunter) this.startle(c, [hunter.x, hunter.z]);
         else if (p && senses.speed > 0.6 && dHand < (c.mode === 'hide' ? 0.3 : 0.45)) this.startle(c, p);
       }
       if (c.brace >= 0) {
@@ -299,7 +309,12 @@ class ShoreCrabs implements Species {
           want = this.sideways(c, c.travel);
           speed = DASH_SPEED[c.variety] * clamp(dist / 0.08, 0.35, 1);
           c.timer -= dt;
-          if (dist < 0.03 || c.timer <= 0) this.hide(c);
+          // Wedged against something it can't get round, it gives up and hides where it is.
+          if (dist < c.best - 0.004) {
+            c.best = dist;
+            c.stuck = 0;
+          } else c.stuck += dt;
+          if (dist < 0.03 || c.timer <= 0 || c.stuck > 0.5) this.hide(c);
           break;
         }
         case 'hide': {
@@ -340,7 +355,7 @@ class ShoreCrabs implements Species {
       c.turnRate = lerp(c.turnRate, wrapAngle(c.heading - old) / Math.max(dt, 1e-4), damp(12, dt));
       c.speed = lerp(c.speed, speed, damp(accel, dt));
       // Round an anemone or an urchin in the way, not through it.
-      const [nx, nz] = slide(this.h, c.x, c.z, c.x + Math.cos(c.travel) * c.speed * dt, c.z + Math.sin(c.travel) * c.speed * dt, c.w * 0.5);
+      const [nx, nz] = slide(this.h, c.x, c.z, c.x + Math.cos(c.travel) * c.speed * dt, c.z + Math.sin(c.travel) * c.speed * dt, c.w * 0.5, 0, c.moved);
       let mx = 0;
       let mz = 0;
       if (c.speed > 1e-4 && (nx !== c.x || nz !== c.z) && this.walkable(nx, nz)) {
@@ -357,6 +372,8 @@ class ShoreCrabs implements Species {
           c.timer = 2;
         }
       }
+      c.moved[0] = mx;
+      c.moved[1] = mz;
       // Crabs keep a little apart.
       for (const o of this.all) {
         if (o === c) continue;
@@ -479,9 +496,12 @@ class ShoreCrabs implements Species {
     c.mode = 'dash';
     c.timer = 2.5;
     c.away = from;
-    // Off to a crevice or down into deeper water, over rock it can walk on.
-    c.target = this.h.escape(c.x, c.z, from, -0.06, 0.3, 0.8);
+    // Off to a crevice or down into deeper water, over rock it can walk on,
+    // and not one an urchin or an anemone already has.
+    c.target = this.h.escape(c.x, c.z, from, -0.06, 0.3, 0.8, (x, z) => clearOf(this.h, x, z, c.w * 0.5));
     c.travel = Math.atan2(c.target[1] - c.z, c.target[0] - c.x);
+    c.best = Infinity;
+    c.stuck = 0;
   }
 
   /** Crabs go sideways: the heading square to `travel` nearest the one it has. */

@@ -117,15 +117,16 @@ export class Habitat {
 
   /**
    * Where to flee from a threat: the best shelter at least `min` away with
-   * open water all the way to it, or else the most open way away.
+   * open water all the way to it, or else the most open way away. Only places
+   * `ok` accepts (say, not an urchin's crevice).
    */
-  escape(x: number, z: number, from: Point, depth: number, min = 0.4, max = 0.9): Point {
+  escape(x: number, z: number, from: Point, depth: number, min = 0.4, max = 0.9, ok?: (x: number, z: number) => boolean): Point {
     let best: Point | null = null;
     let score = Infinity;
     for (const s of this.shelters) {
       const toS = Math.hypot(s[0] - x, s[1] - z);
       const fromThreat = Math.hypot(s[0] - from[0], s[1] - from[1]);
-      if (fromThreat < 0.45 || toS < min || toS > max * 1.6) continue;
+      if (fromThreat < 0.45 || toS < min || toS > max * 1.6 || (ok && !ok(s[0], s[1]))) continue;
       const sc = toS - fromThreat * 0.8;
       if (sc < score && this.clearRun(x, z, Math.atan2(s[1] - z, s[0] - x), toS, depth) >= toS - 0.05) {
         score = sc;
@@ -140,6 +141,7 @@ export class Habitat {
     for (let k = 0; k < 16; k++) {
       const a = away + ((k < 8 ? k : 8 - k) / 16) * Math.PI * 2;
       const run = this.clearRun(x, z, a, max, depth);
+      if (ok && !ok(x + Math.cos(a) * run, z + Math.sin(a) * run)) continue;
       const sc = run * (1.2 + Math.cos(a - away));
       if (sc > bestScore) {
         bestScore = sc;

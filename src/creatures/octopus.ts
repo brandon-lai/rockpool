@@ -7,7 +7,7 @@ import { COUNTS } from '../config';
 import { gridPart, type Kind, type MeshData } from '../kind';
 import { clamp, damp, lerp, wrapAngle, type Vec3 } from '../math';
 import code from '../shaders/octopus.wgsl?raw';
-import { clearOf, slide } from './footprints';
+import { clearOf, slide, stepClear } from './footprints';
 import type { Habitat, Point, Senses, Species } from './habitat';
 import type { SpeciesDef } from './registry';
 
@@ -27,6 +27,8 @@ interface Octopus {
   timer: number;
   /** Seconds a crawl has been blocked. */
   stall: number;
+  /** Its last step. */
+  moved: [number, number];
   den: Point;
   target: Point;
   speed: number;
@@ -90,6 +92,7 @@ class Octopuses implements Species {
         mode: 'den',
         timer: 4 + h.random() * 10,
         stall: 0,
+        moved: [0, 0],
         den,
         target: den,
         speed: 0,
@@ -203,8 +206,12 @@ class Octopuses implements Species {
           const stand = o.L * 0.8;
           want = Math.atan2(hz - o.z, hx - o.x);
           if (dh > stand + 0.03) {
-            o.target = [hx - ((hx - o.x) / dh) * stand, hz - ((hz - o.z) / dh) * stand];
-            speed = 0.11;
+            const t: Point = [hx - ((hx - o.x) / dh) * stand, hz - ((hz - o.z) / dh) * stand];
+            // It comes no closer than the edge of an anemone or an urchin, and reaches from there.
+            if (stepClear(h, o.x, o.z, t[0], t[1], o.R * 0.4, 0.03)) {
+              o.target = t;
+              speed = 0.11;
+            }
           }
           lift = 0.9;
           papillae = 0.65;
@@ -267,10 +274,13 @@ class Octopuses implements Species {
       let nz = o.z + Math.sin(travel) * step;
       // On the rock it goes round an anemone or an urchin, though it flows
       // over a fan worm (which snaps shut as it comes).
-      if (o.mode !== 'jet') [nx, nz] = slide(h, o.x, o.z, nx, nz, o.R * 0.4, 0.03);
+      if (o.mode !== 'jet') [nx, nz] = slide(h, o.x, o.z, nx, nz, o.R * 0.4, 0.03, o.moved);
       const blocked = step > 1e-6 && nx === o.x && nz === o.z;
       o.stall = blocked ? o.stall + dt : 0;
-      if (g.inPool(nx, nz, 0.06) && !blocked) {
+      const moves = g.inPool(nx, nz, 0.06) && !blocked;
+      o.moved[0] = moves ? nx - o.x : 0;
+      o.moved[1] = moves ? nz - o.z : 0;
+      if (moves) {
         o.x = nx;
         o.z = nz;
         o.crawlPhase += (step / o.L) * 9;

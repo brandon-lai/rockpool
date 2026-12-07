@@ -10,6 +10,7 @@ import { COUNTS } from '../config';
 import { gridPart, type Kind, type MeshData } from '../kind';
 import { clamp, damp, lerp, smoothstep, wrapAngle } from '../math';
 import code from '../shaders/puffer.wgsl?raw';
+import { clearOf } from './footprints';
 import { MOUTH, type Habitat, type Point, type Senses, type Species } from './habitat';
 import type { SpeciesDef } from './registry';
 
@@ -611,8 +612,15 @@ class Puffers implements Species {
     const was = f.mode;
     const r = h.random();
     if (night > 0.6 && r < 0.8) {
-      f.mode = 'rest';
-      f.timer = 15 + h.random() * 25;
+      if (clearOf(h, f.x, f.z, f.L * 0.5)) {
+        f.mode = 'rest';
+        f.timer = 15 + h.random() * 25;
+      } else {
+        // Never down among an anemone's tentacles: a short swim to clear ground first.
+        f.mode = 'cruise';
+        f.target = this.wander(f, 0.15, 0.45);
+        f.timer = 10;
+      }
     } else if (was !== 'cruise' && r < 0.7) {
       f.mode = 'cruise';
       f.target = this.wander(f);
@@ -794,6 +802,7 @@ class Puffers implements Species {
       if (!h.ground.inPool(x, z, t < 16 ? Math.max(0.22, f.need + 0.015) : f.need + 0.015)) continue;
       if (h.clearRun(f.x, f.z, a, r, f.need) < r - 0.05) continue;
       if (h.hunterNear(x, z, 0.25)) continue;
+      if (t < 20 && !clearOf(h, x, z, f.L * 0.5)) continue;
       return [x, z];
     }
     return [f.x, f.z];
