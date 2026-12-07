@@ -3,8 +3,10 @@
 // hunting, and the small prey after it keep clear.
 
 import type { Kind, MeshData } from '../kind';
+import { fanWorms } from './fanworm';
 import type { Habitat, Species } from './habitat';
 import { octopus } from './octopus';
+import { urchins } from './urchin';
 
 export interface SpeciesDef {
   label: string;
@@ -16,4 +18,4 @@ export interface SpeciesDef {
   make: (kind: Kind, habitat: Habitat) => Species;
 }
 
-export const SPECIES: SpeciesDef[] = [octopus];
+export const SPECIES: SpeciesDef[] = [octopus, urchins, fanWorms];
