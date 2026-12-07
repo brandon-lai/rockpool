@@ -104,9 +104,11 @@ redesign it.
 ## Overview
 
 **What it is.** A tide pool on the shore, seen from above and drawn live in
-WebGPU. Fish dart for cover and come back to look at a still hand, crabs pull
-into their shells, anemones close when touched, and the sea surges in through
-the gully. Scrolling turns the clock and the tide.
+WebGPU, alive with more than thirty kinds of animal. Fish dart for cover and
+come back to look at a still hand, an octopus hunts by night, fan worms snap
+into their tubes, crabs pull into their shells, anemones close when touched,
+and the sea surges in through the gully. Scrolling turns the clock and the
+tide.
 
 **Mode: experience.** The pool is the product. The interface is a title in the
 top-left corner, one line of copy in the bottom-left corner, and four small
@@ -114,7 +116,8 @@ bars for sound in the bottom-right. Nothing sits over the water.
 
 **Voice.** Short, plain sentences in the present tense, naming what is
 there: "Low tide, 10:00. Scroll to turn the tide." Hints say what will happen,
-never what to click: "Hold still in the water and a fish will come to look."
+never what to click: "Hold still in the water and something will come to
+look."
 Errors say what happened and what to do next: "The graphics card stopped
 responding, so the pool went still."
 

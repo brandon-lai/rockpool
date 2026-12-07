@@ -1,15 +1,17 @@
 # Tidepool
 
 A tide pool on the shore, seen from above, rendered live in raw WebGPU and
-WGSL. Blennies dart for cover and come back to inspect a still hand, hermit
-crabs pull into their shells, anemones close when touched, and every so
-often the sea surges in through the gully. Scroll (or swipe with two
-fingers) to turn the clock and the tide.
+WGSL. More than thirty kinds of animal live in it. Blennies dart for cover
+and come back to inspect a still hand, an octopus slips out of its den to
+hunt and inks when startled, a pufferfish blows itself up, fan worms snap
+into their tubes like dominoes, a cleaner shrimp swims up to pick at a
+still finger, and every so often the sea surges in through the gully.
+Scroll (or swipe with two fingers) to turn the clock and the tide.
 
 No engine and no assets: every rock, creature and sound is generated in
-code. The production bundle is about 35 KB gzipped. The interface's
-palette, type and motion, and the contrast it was measured at, are in
-[DESIGN.md](DESIGN.md).
+code. The production bundle is about 115 KB gzipped, most of it shader
+source. The interface's palette, type and motion, and the contrast it was
+measured at, are in [DESIGN.md](DESIGN.md).
 
 ## How it works
 
@@ -51,11 +53,33 @@ The creatures are meshes of parameters only, shaped in their vertex shaders:
   retract into the aperture.
 - **Anemones** are a column and two rings of tentacles that sway with the
   water.
-- **Sea stars** are a five-armed disc draped over the rock.
+- **Sea stars** are a disc of arms draped over the rock: five-armed stars,
+  an eight-armed carpet star, a slender blood star, and an eleven-armed
+  star regrowing some of its arms.
+- **Octopuses** (a gloomy octopus and a blue-ringed one) are a mantle and
+  eight arms that curl, reach and spread, in skin that changes colour.
+- **Pufferfish** are a finned body that can blow up into a prickly ball.
+- **Fry** are a school of small silver fish, drawn by the fish shader.
+- **Shore crabs** are a flat carapace on jointed legs that walk sideways.
+- **Prawns** are a glassy, jointed body that snaps under in a tail-flip.
+- **Sea urchins** are a shell of spines that never stop moving.
+- **Fan worms** are tubes with feathery crowns that snap shut.
+- **Sea slugs** are a rippling foot with horns and gills; the sea hare has
+  wings.
+- **Brittle stars** are a small disc with five snaking arms.
+- **Shells** are limpet cones, nerite domes, top shells and periwinkles
+  coiled along a logarithmic spiral, and chitons' eight plates.
 
-Their behaviour runs on the CPU in `src/life.ts`. Fish rest, hop, dart to
-shelter, and inspect. Crabs wander, pause, retract and re-emerge. Anemones
-close when touched.
+Their behaviour runs on the CPU. Fish, hermit crabs, anemones and the first
+stars are in `src/life.ts`: fish rest, hop, dart to shelter, and inspect;
+crabs wander, pause, retract and re-emerge; anemones close when touched.
+Each species since is a module in `src/creatures/` with its own shader,
+listed in `registry.ts`. They share what the pool knows (`habitat.ts`):
+the rock and water, the shelters, and where a hunting octopus is, so
+prawns flip and fan worms snap shut as it passes. Fixed residents register
+footprints (`footprints.ts`), so later ones settle apart and walkers go
+round them rather than through. Every species answers a touch, a fast or a
+still hand, a surge and the night in its own way.
 
 Time of day blends keyframes (`src/look.ts`). The tide follows a
 12.42-hour cycle: it sets the swell height and how often and how hard the
@@ -115,8 +139,9 @@ node scripts/check.mjs http://localhost:5173
 
 Drives headless Chrome with WebGPU and checks: a fast hand scatters the
 fish, a still hand draws one in, touching an anemone closes it, tapping
-the water splashes, scrolling turns the clock, a surge reaches the pool,
-nothing logs an error, and without WebGPU the still and its note appear.
+the water splashes, scrolling turns the clock, every species is in the
+pool and reacts when touched, a surge reaches the pool, nothing logs an
+error, and without WebGPU the still and its note appear.
 Run it against `npm run build && npm run preview` (port 4173) to check the
 production bundle. `scripts/shoot.mjs` takes screenshots.
 
