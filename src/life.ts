@@ -1,4 +1,5 @@
 import { COUNTS } from './config';
+import { footprints } from './creatures/footprints';
 import { Habitat, MOUTH, type Drop, type Point, type Senses, type Species } from './creatures/habitat';
 import { Ink } from './creatures/ink';
 import { SPECIES } from './creatures/registry';
@@ -194,6 +195,11 @@ export class Life {
     // Everything added later spawns after the first residents, so they keep
     // the places a seed has always given them.
     this.spawnMoreStars();
+    // The fixed residents mark their ground, so the species that settle or
+    // creep keep off them (an anemone's tentacles reach past its foot).
+    const taken = footprints(this.habitat);
+    for (const a of this.anemones) taken.push({ x: a.pos[0], z: a.pos[2], r: a.size + 0.05 });
+    for (const s of this.stars) taken.push({ x: s.pos[0], z: s.pos[2], r: s.size * 0.9 });
     SPECIES.forEach((s, i) => {
       const k = extra[i];
       if (k) this.species.push(s.make(k, this.habitat));

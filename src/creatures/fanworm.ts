@@ -225,28 +225,22 @@ class FanWorms implements Species {
 
   /**
    * A cluster of `n` worms of one kind: on a wall or the floor under enough
-   * water, below the anemones and clear of everything already settled.
+   * water, clear of the anemones and everything else already settled.
    */
   private settle(n: number, variety: number, cluster: number) {
     const h = this.h;
     const g = h.ground;
     const steep = h.random() < 0.6;
-    const spot = (strict: boolean, wantSteep: boolean | null) =>
+    const spot = (wantSteep: boolean) =>
       h.rockPoint(-0.42, -0.08, 3000, (x, z) => {
-        if (!g.inPool(x, z, 0.07) || this.band(x, z)) return false;
-        if (strict && !this.belowAnemones(x, z)) return false;
+        if (!g.inPool(x, z, 0.07) || this.shallow(x, z)) return false;
         const ny = g.normal(x, z, 0.04)[1];
-        if (wantSteep === true && ny > 0.88) return false;
-        if (wantSteep === false && ny < 0.88) return false;
+        if (wantSteep && ny > 0.88) return false;
+        if (!wantSteep && ny < 0.88) return false;
         if (h.shelters.some((s) => Math.hypot(s[0] - x, s[1] - z) < 0.2)) return false;
         return clearOf(h, x, z, 0.12) && this.all.every((w) => Math.hypot(w.x - x, w.z - z) > 0.45);
       });
-    let strict = true;
-    let anchor = spot(true, steep) ?? spot(true, !steep);
-    if (!anchor) {
-      strict = false;
-      anchor = spot(false, null);
-    }
+    const anchor = spot(steep) ?? spot(!steep);
     if (!anchor) return 0;
     let placed = 0;
     for (let t = 0; t < 120 && placed < n; t++) {
@@ -254,7 +248,6 @@ class FanWorms implements Species {
       const d = placed === 0 ? 0 : lerp(0.035, 0.11, h.random());
       const x = anchor[0] + Math.cos(a) * d;
       const z = anchor[1] + Math.sin(a) * d;
-      if (strict && !this.belowAnemones(x, z)) continue;
       const w = this.worm(x, z, variety, cluster, anchor);
       if (!w) continue;
       this.all.push(w);
@@ -268,7 +261,7 @@ class FanWorms implements Species {
   private worm(x: number, z: number, variety: number, cluster: number, anchor: Point): Worm | null {
     const h = this.h;
     const g = h.ground;
-    if (!g.inPool(x, z, 0.06) || this.band(x, z)) return null;
+    if (!g.inPool(x, z, 0.06) || this.shallow(x, z)) return null;
     const crown = variety === 0 ? lerp(0.026, 0.04, h.random()) : lerp(0.02, 0.028, h.random());
     if (!clearOf(h, x, z, crown * 0.6)) return null;
     if (this.all.some((o) => o.cluster === cluster && Math.hypot(o.x - x, o.z - z) < (o.crown + crown) * 0.85)) return null;
@@ -356,25 +349,13 @@ class FanWorms implements Species {
   }
 
   /**
-   * Out of reach of any anemone: they settle no deeper than 0.22 and their
-   * tentacles spread ~0.15 around them, so no rock that shallow close by.
-   * (Where the residents actually are isn't known when we spawn.)
+   * Too near the surface: the crown would stand up toward the light, where
+   * the anemones crowd the walls. Under ledges and down the walls is fine.
    */
-  private belowAnemones(x: number, z: number) {
-    const g = this.h.ground;
-    for (let k = 0; k < 16; k++) {
-      const r = k < 8 ? 0.09 : 0.17;
-      const a = ((k + (k < 8 ? 0 : 0.5)) / 8) * Math.PI * 2;
-      if (g.height(x + Math.cos(a) * r, z + Math.sin(a) * r) > -0.215) return false;
-    }
-    return true;
-  }
-
-  /** Where the anemones settle: anything shallower than ~0.2, and slopes to ~0.24. */
-  private band(x: number, z: number) {
+  private shallow(x: number, z: number) {
     const g = this.h.ground;
     const y = g.height(x, z);
-    return y > -0.2 || (y > -0.24 && g.normal(x, z, 0.05)[1] < 0.93);
+    return y > -0.13 || (y > -0.17 && g.normal(x, z, 0.05)[1] < 0.93);
   }
 
   private pack() {
