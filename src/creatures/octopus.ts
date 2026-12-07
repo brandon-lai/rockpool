@@ -7,7 +7,7 @@ import { COUNTS } from '../config';
 import { gridPart, type Kind, type MeshData } from '../kind';
 import { clamp, damp, lerp, wrapAngle, type Vec3 } from '../math';
 import code from '../shaders/octopus.wgsl?raw';
-import { clearOf, slide, stepClear } from './footprints';
+import { clearOf, exitPoint, slide, stepClear } from './footprints';
 import type { Habitat, Point, Senses, Species } from './habitat';
 import type { SpeciesDef } from './registry';
 
@@ -197,6 +197,11 @@ class Octopuses implements Species {
             } else {
               o.target = o.timer > 0 && h.random() < 0.6 ? this.forage(o) : o.den;
             }
+          } else if (o.timer < -20 && clearOf(h, o.x, o.z, o.R * 0.4)) {
+            // Long overdue and still not home: it makes a new den where it is.
+            o.den = [o.x, o.z];
+            o.mode = 'den';
+            o.timer = 8 + h.random() * 14;
           }
           break;
         case 'curious': {
@@ -241,9 +246,16 @@ class Octopuses implements Species {
           lift = 1;
           if (o.variety === 0 && o.inked < 3 && o.jetAge > o.inked * 0.11) this.ink(o, toTarget);
           if (dist < 0.06 || o.jetAge > 1.6) {
-            o.mode = 'hide';
-            o.timer = 7 + h.random() * 5;
-            o.den = [o.x, o.z];
+            // It never comes down on an anemone or an urchin: on a little
+            // further, to the nearest open rock, and that is its new den.
+            const open = clearOf(h, o.x, o.z, o.R * 0.4);
+            const out = open ? null : exitPoint(h, o.x, o.z, o.R * 0.4, (x, z) => g.inPool(x, z, 0.08));
+            if (out && o.jetAge < 2.6) o.target = out;
+            else {
+              o.mode = 'hide';
+              o.timer = 7 + h.random() * 5;
+              o.den = out ?? [o.x, o.z];
+            }
           }
           break;
         }
@@ -335,7 +347,7 @@ class Octopuses implements Species {
     o.flash = 1;
     o.alarm = 4;
     o.mood = 1;
-    o.target = this.h.escape(o.x, o.z, from, 0.07, 0.45);
+    o.target = this.h.escape(o.x, o.z, from, 0.07, 0.45, 0.9, (x, z) => clearOf(this.h, x, z, o.R * 0.4));
   }
 
   /** A smoke screen: puffs left along the start of the escape. */

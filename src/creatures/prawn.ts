@@ -205,10 +205,10 @@ class Prawns implements Species {
 
     // A still hand: the nearest calm cleaner within reach comes to clean it
     // (whichever already is keeps at it), and the nearest rock-pool prawn
-    // creeps up to look.
+    // creeps up to look. Neither comes while the octopus is at it.
     let cleaner: Prawn | null = null;
     let peeker: Prawn | null = null;
-    if (still && p) {
+    if (still && p && !h.hunterNear(p[0], p[1], 0.1)) {
       cleaner = this.all.find(answering) ?? null;
       peeker = this.all.find((q) => q.mode === 'peer') ?? null;
       let bestC = 0.6;
@@ -241,7 +241,9 @@ class Prawns implements Species {
         else if (hunter) this.flip(q, [hunter.x, hunter.z]);
       }
 
-      if (q === cleaner && !answering(q)) {
+      // Fleeing, or frozen with fright after, it answers no hand.
+      const shaken = q.mode === 'flip' || q.mode === 'freeze';
+      if (q === cleaner && !answering(q) && !shaken) {
         q.mode = 'approach';
         q.visit = 0;
         q.timer = 20;
@@ -249,7 +251,7 @@ class Prawns implements Species {
         // The hand moved or went: back down home.
         this.swimTo(q, this.spot(q, night), 0.03);
       }
-      if (q === peeker && q.mode !== 'peer') {
+      if (q === peeker && q.mode !== 'peer' && !shaken) {
         q.mode = 'peer';
         q.timer = 0.4;
         q.dropIn = 0.8;
