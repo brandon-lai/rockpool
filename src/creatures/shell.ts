@@ -14,6 +14,7 @@ import { gridPart, type Kind, type MeshData } from '../kind';
 import { clamp, damp, lerp, wrapAngle, type Vec3 } from '../math';
 import body from '../shaders/shell.wgsl?raw';
 import { MOUTH, type Habitat, type Point, type Senses, type Species } from './habitat';
+import { clearOf, footprints, type Footprint } from './footprints';
 import type { SpeciesDef } from './registry';
 
 type Mode = 'rest' | 'graze' | 'home' | 'clamp';
@@ -27,6 +28,8 @@ interface Shell {
   course: number;
   up: Vec3;
   size: number;
+  /** Radius it covers on the rock, so the creepers keep off it. */
+  r: number;
   variety: number;
   seed: number;
   low: number;
@@ -136,6 +139,8 @@ function rockAt(g: Ground, x: number, z: number) {
 
 class Shells implements Species {
   readonly all: Shell[] = [];
+  /** The same shells, as footprints among everyone else's. */
+  private readonly mine = new Set<Footprint>();
   private next = 0;
 
   constructor(
@@ -205,7 +210,7 @@ class Shells implements Species {
     const y = rockAt(h.ground, ...at);
     const heading = h.random() * Math.PI * 2;
     const [low, high] = BAND[variety];
-    this.all.push({
+    const s: Shell = {
       x: at[0],
       y,
       z: at[1],
@@ -213,6 +218,7 @@ class Shells implements Species {
       course: heading,
       up: h.ground.normal(at[0], at[1], Math.max(size * 0.6, 0.012)),
       size,
+      r: 0.6 * size,
       variety,
       seed: h.random(),
       // A little slack round the band, so they can graze along its edge.
@@ -236,7 +242,10 @@ class Shells implements Species {
       washIn: 0,
       washSize: 0,
       blocked: 0,
-    });
+    };
+    this.all.push(s);
+    this.mine.add(s);
+    footprints(h).push(s);
   }
 
   /** Room here for a shell this big (ignoring one of them)? */
@@ -247,7 +256,18 @@ class Shells implements Species {
       const o = this.all[k];
       if (Math.hypot(o.x - x, o.z - z) < 0.6 * (o.size + size) + 0.004) return false;
     }
-    return true;
+    // Clear of the anemones, the stars and whatever else settled here first.
+    return clearOf(this.h, x, z, 0.6 * size);
+  }
+
+  /** Would a step to (x, z) take it onto someone else's ground (moving away is always fine)? */
+  private intrudes(s: Shell, x: number, z: number) {
+    for (const f of footprints(this.h)) {
+      if (this.mine.has(f)) continue;
+      const after = Math.hypot(f.x - x, f.z - z);
+      if (after < f.r + s.r && after < Math.hypot(f.x - s.x, f.z - s.z)) return true;
+    }
+    return false;
   }
 
   /** How much lower this point is than the rock round it: a crack. */
@@ -376,6 +396,8 @@ class Shells implements Species {
           const dist = Math.hypot(dx, dz);
           if (dist > 0.0015) {
             want = Math.atan2(dz, dx);
+            const look = Math.max(s.size * 0.8, 0.02);
+            if (this.intrudes(s, s.x + Math.cos(want) * look, s.z + Math.sin(want) * look)) want = this.inBand(s, want);
             turnRate = 0.6;
             speed = Math.min(SPEED[s.variety] * s.pace, dist * 0.6);
           } else {
@@ -438,7 +460,7 @@ class Shells implements Species {
     this.pack();
   }
 
-  /** The heading nearest `want` that keeps it on rock in its band. */
+  /** The heading nearest `want` that keeps it on rock in its band, and off others' ground. */
   private inBand(s: Shell, want: number) {
     const g = this.h.ground;
     const look = Math.max(s.size * 0.8, 0.02);
@@ -447,7 +469,7 @@ class Shells implements Species {
       const x = s.x + Math.cos(a) * look;
       const z = s.z + Math.sin(a) * look;
       const y = g.height(x, z);
-      if (y >= s.low && y <= s.high && inView(x, z) && g.normal(x, z, 0.02)[1] > 0.2) return a;
+      if (y >= s.low && y <= s.high && inView(x, z) && g.normal(x, z, 0.02)[1] > 0.2 && !this.intrudes(s, x, z)) return a;
     }
     return want + Math.PI;
   }
