@@ -172,6 +172,8 @@ const fishState = () => evaluate(`window.rockpool.life.fish.map((f) => ({ x: f.x
     fanWorms: `c.state === 'snap' || c.state === 'hidden'`,
     slugs: `['retract', 'swim', 'flee'].includes(c.mode)`,
     brittleStars: `c.mode === 'tuck' || c.mode === 'flee'`,
+    fry: `s.alarm > 0`,
+    prawns: `c.mode === 'flip' || c.mode === 'freeze'`,
   };
   const present = await evaluate(`window.rockpool.life.species.map((s) => [s.kind.label, s.all.length])`);
   const missing = Object.keys(REACTS).filter((label) => !present.some(([l, n]) => l === label && n > 0));
@@ -181,7 +183,8 @@ const fishState = () => evaluate(`window.rockpool.life.fish.map((f) => ({ x: f.x
     if (i < 0) continue;
     const [ok, state] = await evaluate(`(async () => {
       const app = window.rockpool;
-      const c = app.life.species[${i}].all[0];
+      const s = app.life.species[${i}];
+      const c = s.all[0];
       app.touch([c.x, c.z], 1);
       await new Promise((r) => setTimeout(r, 250));
       return [${reacted}, c.mode ?? c.state];
