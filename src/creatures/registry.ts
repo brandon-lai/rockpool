@@ -11,6 +11,7 @@ import type { Habitat, Species } from './habitat';
 import { octopus } from './octopus';
 import { prawn } from './prawn';
 import { puffer } from './puffer';
+import { shells } from './shell';
 import { shoreCrab } from './shorecrab';
 import { slugs } from './slug';
 import { urchins } from './urchin';
@@ -25,4 +26,4 @@ export interface SpeciesDef {
   make: (kind: Kind, habitat: Habitat) => Species;
 }
 
-export const SPECIES: SpeciesDef[] = [octopus, puffer, shoreCrab, fry, prawn, urchins, fanWorms, slugs, brittleStars];
+export const SPECIES: SpeciesDef[] = [octopus, puffer, shoreCrab, fry, prawn, urchins, fanWorms, slugs, brittleStars, shells];

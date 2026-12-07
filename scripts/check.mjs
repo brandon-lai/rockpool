@@ -174,6 +174,7 @@ const fishState = () => evaluate(`window.rockpool.life.fish.map((f) => ({ x: f.x
     brittleStars: `c.mode === 'tuck' || c.mode === 'flee'`,
     fry: `s.alarm > 0`,
     prawns: `c.mode === 'flip' || c.mode === 'freeze'`,
+    shells: `c.mode === 'clamp'`,
   };
   const present = await evaluate(`window.rockpool.life.species.map((s) => [s.kind.label, s.all.length])`);
   const missing = Object.keys(REACTS).filter((label) => !present.some(([l, n]) => l === label && n > 0));
