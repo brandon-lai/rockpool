@@ -1,21 +1,19 @@
 import { COUNTS } from './config';
+import { footprints, pathClear, stepClear } from './creatures/footprints';
+import { Habitat, MOUTH, type Drop, type Point, type Senses, type Species } from './creatures/habitat';
+import { Ink } from './creatures/ink';
+import { SPECIES } from './creatures/registry';
 import type { Ground } from './ground';
 import { Kind, gridPart, type MeshData } from './kind';
 import { clamp, damp, lerp, rng, smoothstep, wrapAngle, type Vec3 } from './math';
-import { SCENE_PRELUDE, type Renderer } from './renderer';
+import { CREATURE_PRELUDE, type Renderer } from './renderer';
 import fishCode from './shaders/fish.wgsl?raw';
 import crabCode from './shaders/crab.wgsl?raw';
 import anemoneCode from './shaders/anemone.wgsl?raw';
 import starCode from './shaders/star.wgsl?raw';
 import weedCode from './shaders/weed.wgsl?raw';
 
-export interface Senses {
-  pointer: [number, number] | null;
-  speed: number;
-  stillFor: number;
-  surge: number;
-  night: number;
-}
+export type { Senses } from './creatures/habitat';
 
 type FishMode = 'rest' | 'swim' | 'dart' | 'hide' | 'inspect';
 
@@ -83,7 +81,6 @@ interface Star {
   curl: number;
 }
 
-const MOUTH: [number, number] = [1.05, -0.55];
 const CRUISE = 0.16;
 const DART = 1.15;
 
@@ -130,77 +127,101 @@ function weedMesh(): MeshData {
   return { vertices: new Float32Array(v), indices: new Uint32Array(i) };
 }
 
+interface Kinds {
+  fish: Kind;
+  crabs: Kind;
+  anemones: Kind;
+  stars: Kind;
+  weeds: Kind;
+}
+
 export class Life {
-  drops: [number, number, number, number][] = [];
-  private random: () => number;
+  private readonly habitat: Habitat;
+  private readonly random: () => number;
   private fish: Fish[] = [];
   private crabs: Crab[] = [];
   private anemones: Anemone[] = [];
   private stars: Star[] = [];
-  private shelters: [number, number][] = [];
-  private kinds: { fish: Kind; crabs: Kind; anemones: Kind; stars: Kind; weeds: Kind };
+  private readonly species: Species[] = [];
   private time = 0;
   private surge = 0;
 
-  constructor(
+  /**
+   * Compiles every creature's shaders in parallel, then fills the pool. A
+   * species whose shader won't build on this GPU is left out rather than
+   * stopping the pool.
+   */
+  static async create(renderer: Renderer, ground: Ground, seed: number): Promise<Life> {
+    const d = renderer.device;
+    const kind = (label: string, code: string, mesh: MeshData, capacity: number, floats: number) =>
+      Kind.create(d, label, CREATURE_PRELUDE + code, mesh, capacity, floats, renderer.layouts);
+    const [core, extra] = await Promise.all([
+      Promise.all([
+        kind('fish', fishCode, fishMesh(), COUNTS.fish, 16),
+        kind('crabs', crabCode, crabMesh(), COUNTS.crabs, 16),
+        kind('anemones', anemoneCode, anemoneMesh(), COUNTS.anemones, 12),
+        kind('stars', starCode, starMesh(), COUNTS.stars + COUNTS.moreStars, 12),
+        kind('weeds', weedCode, weedMesh(), COUNTS.weeds, 12),
+      ]),
+      Promise.all(
+        SPECIES.map((s) =>
+          s.count > 0
+            ? kind(s.label, s.code, s.mesh(), s.count, s.floats).catch((error: unknown) => {
+                console.warn(`Left the ${s.label} out:`, error);
+                return null;
+              })
+            : null,
+        ),
+      ),
+    ]);
+    const [fish, crabs, anemones, stars, weeds] = core;
+    return new Life(renderer, ground, seed, { fish, crabs, anemones, stars, weeds }, extra);
+  }
+
+  private constructor(
     renderer: Renderer,
     private readonly ground: Ground,
     seed: number,
+    private readonly kinds: Kinds,
+    extra: (Kind | null)[],
   ) {
     this.random = rng(seed);
-    const d = renderer.device;
-    const L = renderer.layouts;
-    this.kinds = {
-      fish: new Kind(d, 'fish', SCENE_PRELUDE + fishCode, fishMesh(), COUNTS.fish, 16, L),
-      crabs: new Kind(d, 'crabs', SCENE_PRELUDE + crabCode, crabMesh(), COUNTS.crabs, 16, L),
-      anemones: new Kind(d, 'anemones', SCENE_PRELUDE + anemoneCode, anemoneMesh(), COUNTS.anemones, 12, L),
-      stars: new Kind(d, 'stars', SCENE_PRELUDE + starCode, starMesh(), COUNTS.stars, 12, L),
-      weeds: new Kind(d, 'weeds', SCENE_PRELUDE + weedCode, weedMesh(), COUNTS.weeds, 12, L),
-    };
-    renderer.kinds = [this.kinds.weeds, this.kinds.anemones, this.kinds.stars, this.kinds.crabs, this.kinds.fish];
-    this.findShelters();
+    this.habitat = new Habitat(ground, this.random, new Ink(renderer.inkData, this.random));
     this.spawnFish();
     this.spawnCrabs();
     this.spawnAnemones();
     this.spawnStars();
     this.spawnWeeds();
+    // Everything added later spawns after the first residents, so they keep
+    // the places a seed has always given them.
+    this.spawnMoreStars();
+    // The fixed residents mark their ground, so the species that settle or
+    // creep keep off them (an anemone's tentacles reach past its foot).
+    const taken = footprints(this.habitat);
+    for (const a of this.anemones) taken.push({ x: a.pos[0], z: a.pos[2], r: a.size + 0.05 });
+    for (const s of this.stars) taken.push({ x: s.pos[0], z: s.pos[2], r: s.size * 0.9 });
+    SPECIES.forEach((s, i) => {
+      const k = extra[i];
+      if (k) this.species.push(s.make(k, this.habitat));
+    });
+    const added = this.species.map((s) => s.kind);
+    renderer.kinds = [this.kinds.weeds, this.kinds.anemones, this.kinds.stars, ...added, this.kinds.crabs, this.kinds.fish];
   }
 
-  /** True while a fish has come over to look at a still hand. */
+  /** Ripples the creatures made this frame; the app takes them and clears the list. */
+  get drops(): Drop[] {
+    return this.habitat.drops;
+  }
+
+  /** True while a creature has come over to look at a still hand. */
   get inspecting() {
-    return this.fish.some((f) => f.mode === 'inspect');
+    return this.fish.some((f) => f.mode === 'inspect') || this.species.some((s) => s.curious);
   }
 
   // ------------------------------------------------------------ placement
 
-  private poolPoint(minDepth: number, maxDepth = 1, tries = 400): [number, number] | null {
-    for (let t = 0; t < tries; t++) {
-      const x = lerp(-2.4, 2.4, this.random());
-      const z = lerp(-1.0, 1.75, this.random());
-      const h = this.ground.height(x, z);
-      if (this.ground.inPool(x, z, minDepth) && -h <= maxDepth) return [x, z];
-    }
-    return null;
-  }
-
-  private findShelters() {
-    for (let t = 0; t < 3000 && this.shelters.length < 18; t++) {
-      const p = this.poolPoint(0.14, 1, 1);
-      if (!p) continue;
-      const h = this.ground.height(...p);
-      let wall = 0;
-      for (let a = 0; a < 8; a++) {
-        const ang = (a / 8) * Math.PI * 2;
-        if (this.ground.height(p[0] + Math.cos(ang) * 0.22, p[1] + Math.sin(ang) * 0.22) > h + 0.1) wall++;
-      }
-      if (wall >= 2 && this.shelters.every((s) => Math.hypot(s[0] - p[0], s[1] - p[1]) > 0.35)) this.shelters.push(p);
-    }
-    if (this.shelters.length < 4) {
-      for (let k = 0; k < 6; k++) {
-        const p = this.poolPoint(0.12);
-        if (p) this.shelters.push(p);
-      }
-    }
+  private poolPoint(minDepth: number, maxDepth = 1, tries = 400): Point | null {
+    return this.habitat.poolPoint(minDepth, maxDepth, tries);
   }
 
   private spawnFish() {
@@ -306,13 +327,36 @@ export class Life {
     this.kinds.stars.count = this.stars.length;
   }
 
+  /**
+   * More sea stars, of the kinds found in Sydney's rock pools: small carpet
+   * stars in every colour, a slender blood star and a big, mottled
+   * eleven-armed star.
+   */
+  private spawnMoreStars() {
+    const varieties = [3, 4, 5, 3, 3, 4];
+    for (let k = 0; k < COUNTS.moreStars; k++) {
+      const variety = varieties[k % varieties.length];
+      const p = this.habitat.rockPoint(variety === 3 ? -0.2 : -0.3, variety === 3 ? 0.01 : -0.05, 2000, (x, z) => {
+        if (z < -1.0) return false;
+        return this.stars.every((s) => Math.hypot(s.pos[0] - x, s.pos[2] - z) > 0.3);
+      });
+      if (!p) continue;
+      this.stars.push({
+        pos: [p[0], this.ground.height(...p) - 0.004, p[1]],
+        up: this.ground.normal(p[0], p[1], 0.06),
+        size: variety === 3 ? lerp(0.05, 0.075, this.random()) : variety === 5 ? lerp(0.17, 0.22, this.random()) : lerp(0.1, 0.13, this.random()),
+        rot: this.random() * Math.PI * 2,
+        variety,
+        seed: this.random() * 100,
+        curl: 0.2 + this.random() * 0.5,
+      });
+    }
+    this.kinds.stars.count = this.stars.length;
+  }
+
   /** Is there water of at least this depth within reach? */
   private near(x: number, z: number, below: number) {
-    for (let a = 0; a < 8; a++) {
-      const ang = (a / 8) * Math.PI * 2;
-      if (this.ground.height(x + Math.cos(ang) * 0.12, z + Math.sin(ang) * 0.12) < below) return true;
-    }
-    return false;
+    return this.habitat.near(x, z, below);
   }
 
   private spawnWeeds() {
@@ -352,7 +396,8 @@ export class Life {
 
   // ------------------------------------------------------------ reactions
 
-  touch(at: [number, number], strength: number) {
+  touch(at: Point, strength: number) {
+    for (const s of this.species) s.touch(at, strength);
     for (const f of this.fish) {
       const d = Math.hypot(f.x - at[0], f.z - at[1]);
       if (d < 0.75 * strength) this.startle(f, at);
@@ -367,6 +412,7 @@ export class Life {
 
   onSurge(size: number) {
     this.surge = size;
+    for (const s of this.species) s.onSurge(size);
     for (const f of this.fish) {
       if (Math.hypot(f.x - MOUTH[0], f.z - MOUTH[1]) < 0.9 && this.random() < 0.6 * size) this.startle(f, MOUTH);
     }
@@ -375,23 +421,11 @@ export class Life {
     }
   }
 
-  private startle(f: Fish, from: [number, number]) {
+  private startle(f: Fish, from: Point) {
     if (f.mode === 'dart') return;
     f.fright = 1;
     f.mode = 'dart';
-    // The nearest shelter that isn't toward the threat.
-    let best: [number, number] | null = null;
-    let score = Infinity;
-    for (const s of this.shelters) {
-      const toS = Math.hypot(s[0] - f.x, s[1] - f.z);
-      const fromThreat = Math.hypot(s[0] - from[0], s[1] - from[1]);
-      const sc = toS - fromThreat * 0.8;
-      if (fromThreat > 0.45 && sc < score) {
-        score = sc;
-        best = s;
-      }
-    }
-    f.target = best ?? [f.x + (f.x - from[0]) * 2, f.z + (f.z - from[1]) * 2];
+    f.target = this.habitat.refuge(f.x, f.z, from) ?? [f.x + (f.x - from[0]) * 2, f.z + (f.z - from[1]) * 2];
     f.timer = 3;
   }
 
@@ -406,9 +440,18 @@ export class Life {
   update(dt: number, time: number, senses: Senses) {
     this.time = time;
     this.surge = lerp(this.surge, senses.surge, damp(2, dt));
+    const h = this.habitat;
+    h.time = time;
+    h.surge = this.surge;
+    h.night = senses.night;
+    h.hunters.length = 0;
+    for (const s of this.species) s.update(dt, senses);
     this.updateFish(dt, senses);
     this.updateCrabs(dt, senses);
     this.updateAnemones(dt, senses);
+    // Ink drifts on a slow eddy, and back out toward the sea on a surge.
+    const swirl = Math.sin(time * 0.07) * 0.01;
+    h.ink.update(dt, [swirl - this.surge * 0.015, 0.006 + this.surge * 0.03]);
     this.pack();
   }
 
@@ -427,6 +470,8 @@ export class Life {
     for (const f of this.fish) {
       f.fright = Math.max(0, f.fright - dt * 0.25);
       if (p && senses.speed > 0.55 && Math.hypot(f.x - p[0], f.z - p[1]) < 0.55 + senses.speed * 0.15) this.startle(f, p);
+      const hunter = f.mode === 'hide' ? null : this.habitat.hunterNear(f.x, f.z, f.length * 0.5);
+      if (hunter) this.startle(f, [hunter.x, hunter.z]);
 
       if (curious.has(f) && f.mode !== 'dart') {
         f.mode = 'inspect';
@@ -486,7 +531,7 @@ export class Life {
             f.wakeTimer -= dt;
             if (f.wakeTimer <= 0) {
               f.wakeTimer = 1.2 + this.random() * 1.5;
-              this.drops.push([p![0], p![1], 0.012, 0.0009]);
+              this.habitat.drops.push([p![0], p![1], 0.012, 0.0009]);
             }
           }
           break;
@@ -549,14 +594,14 @@ export class Life {
         f.wakeTimer -= dt;
         if (f.wakeTimer <= 0) {
           f.wakeTimer = 0.08;
-          this.drops.push([f.x, f.z, 0.03, 0.0007 * f.speed]);
+          this.habitat.drops.push([f.x, f.z, 0.03, 0.0007 * f.speed]);
         }
       }
     }
   }
 
-  private wanderTarget(f: Fish): [number, number] {
-    let best: [number, number] = [f.x, f.z];
+  private wanderTarget(f: Fish): Point {
+    let best: Point = [f.x, f.z];
     for (let t = 0; t < 30; t++) {
       const a = this.random() * Math.PI * 2;
       const r = 0.2 + this.random() * 0.9;
@@ -610,10 +655,13 @@ export class Life {
       if (speed > 0) {
         const nx = c.x + Math.cos(c.heading) * speed * dt;
         const nz = c.z + Math.sin(c.heading) * speed * dt;
-        if (this.ground.inPool(nx, nz, 0.025)) {
+        if (!this.ground.inPool(nx, nz, 0.025)) {
+          c.target = this.crabTarget(c);
+        } else if (stepClear(this.habitat, c.x, c.z, nx, nz, c.size * 0.6)) {
           c.x = nx;
           c.z = nz;
-        } else {
+        } else if (!pathClear(this.habitat, c.x, c.z, c.target[0], c.target[1], c.size * 0.6)) {
+          // Walked up to an anemone or a settled neighbour: go round it.
           c.target = this.crabTarget(c);
         }
         c.gait += dt * speed * 140;
@@ -638,7 +686,7 @@ export class Life {
       const r = 0.15 + this.random() * 0.5;
       const x = c.x + Math.cos(a) * r;
       const z = c.z + Math.sin(a) * r;
-      if (this.ground.inPool(x, z, 0.03)) return [x, z];
+      if (this.ground.inPool(x, z, 0.03) && (t > 20 || pathClear(this.habitat, c.x, c.z, x, z, c.size * 0.6))) return [x, z];
     }
     return [c.x, c.z];
   }

@@ -42,7 +42,7 @@ function fail(trouble: Trouble, reason?: unknown) {
     picture.className = 'fallback__still';
     picture.innerHTML = '<source media="(max-aspect-ratio: 9/10)" srcset="/still-tall.jpg" />';
     const img = new Image();
-    img.alt = 'A still of the tide pool from above: clear water over pink and green rock, with small fish, anemones and sea stars.';
+    img.alt = 'A still of the tide pool from above: clear water over pink and green rock, with anemones, urchins, sea stars, fish, crabs and an octopus.';
     img.decoding = 'async';
     img.onload = () => fallback.classList.add('has-still');
     img.sizes = '(max-aspect-ratio: 16/10) 160vh, 100vw';

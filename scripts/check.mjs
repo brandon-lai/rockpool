@@ -7,7 +7,8 @@
 // Checks: WebGPU starts without errors, the scene renders, a fast hand
 // scatters the fish, a still hand draws a fish in, touching an anemone
 // closes it, tapping the water ripples it, the clock turns on scroll, a
-// surge arrives from the sea, and without WebGPU a still stands in.
+// surge arrives from the sea, every added species is present and answers a
+// touch, and without WebGPU a still stands in.
 
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
@@ -57,7 +58,22 @@ const evaluate = async (expression) => {
   if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description);
   return r.result.result.value;
 };
-const mouse = (type, x, y, extra = {}) => send('Input.dispatchMouseEvent', { type, x, y, ...extra });
+let hand = null;
+const mouse = (type, x, y, extra = {}) => {
+  hand = [x, y];
+  return send('Input.dispatchMouseEvent', { type, x, y, ...extra });
+};
+// Eases the hand to a screen point at a calm 0.3 m/s, as a real hand would; a
+// jump between two frames reads as a fast swipe and scatters every fish.
+const glide = async (x, y) => {
+  const from = hand ?? [x, y];
+  const [a, b] = await evaluate(`[[${from}], [${x}, ${y}]].map(([sx, sy]) => window.rockpool.screenToWater(sx / ${W}, sy / ${H}))`);
+  const steps = a && b ? Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.012)) : 1;
+  for (let i = 1; i <= steps; i++) {
+    await mouse('mouseMoved', from[0] + ((x - from[0]) * i) / steps, from[1] + ((y - from[1]) * i) / steps);
+    await sleep(40);
+  }
+};
 
 let failed = 0;
 const check = (name, ok, detail = '') => {
@@ -104,7 +120,7 @@ const fishState = () => evaluate(`window.rockpool.life.fish.map((f) => ({ x: f.x
   const fish = await fishState();
   const f = fish.find((g) => g.mode !== 'hide') ?? fish[0];
   const [sx, sy] = await toScreen(f.x + 0.25, f.z);
-  await mouse('mouseMoved', sx, sy);
+  await glide(sx, sy);
   await sleep(3500);
   const after = await fishState();
   check('a still hand draws a fish in', after.some((g) => g.mode === 'inspect'), after.map((g) => g.mode).join(','));
@@ -143,6 +159,39 @@ const fishState = () => evaluate(`window.rockpool.life.fish.map((f) => ({ x: f.x
   const after = await evaluate(`window.rockpool.hour`);
   const label = await evaluate(`document.querySelector('.chrome__time').textContent`);
   check('scrolling turns the clock', after - before > 2, `${before.toFixed(2)} -> ${after.toFixed(2)}, shows ${label}`);
+}
+
+// Every species is in the pool (none left out because its shader failed),
+// and each one answers a touch in its own way.
+{
+  const REACTS = {
+    octopus: `c.mode === 'jet' && app.life.habitat.ink.count > 0`,
+    puffers: `c.mode === 'puff'`,
+    'shore crabs': `c.mode === 'dash'`,
+    urchins: `c.alarm > 0`,
+    fanWorms: `c.state === 'snap' || c.state === 'hidden'`,
+    slugs: `['retract', 'swim', 'flee'].includes(c.mode)`,
+    brittleStars: `c.mode === 'tuck' || c.mode === 'flee'`,
+    fry: `s.alarm > 0`,
+    prawns: `c.mode === 'flip' || c.mode === 'freeze'`,
+    shells: `c.mode === 'clamp'`,
+  };
+  const present = await evaluate(`window.rockpool.life.species.map((s) => [s.kind.label, s.all.length])`);
+  const missing = Object.keys(REACTS).filter((label) => !present.some(([l, n]) => l === label && n > 0));
+  check('every species is in the pool', missing.length === 0, missing.length ? `missing ${missing.join(', ')}` : present.map(([l, n]) => `${n} ${l}`).join(', '));
+  for (const [label, reacted] of Object.entries(REACTS)) {
+    const i = present.findIndex(([l]) => l === label);
+    if (i < 0) continue;
+    const [ok, state] = await evaluate(`(async () => {
+      const app = window.rockpool;
+      const s = app.life.species[${i}];
+      const c = s.all[0];
+      app.touch([c.x, c.z], 1);
+      await new Promise((r) => setTimeout(r, 250));
+      return [${reacted}, c.mode ?? c.state];
+    })()`);
+    check(`touching ${label} gets a reaction`, ok, state);
+  }
 }
 
 // A surge comes in from the sea (force one rather than wait).

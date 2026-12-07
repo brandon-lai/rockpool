@@ -25,14 +25,14 @@ export class Kind {
   private readonly group: GPUBindGroup;
   count: number;
 
-  constructor(
+  private constructor(
     private readonly device: GPUDevice,
-    label: string,
-    code: string,
+    readonly label: string,
     mesh: MeshData,
     readonly capacity: number,
     readonly floatsPerInstance: number,
     layouts: Layouts,
+    pipelines: [GPURenderPipeline, GPURenderPipeline],
   ) {
     this.count = capacity;
     this.data = new Float32Array(Math.max(capacity, 1) * floatsPerInstance);
@@ -54,37 +54,52 @@ export class Kind {
     });
     device.queue.writeBuffer(this.indexBuffer, 0, mesh.indices);
     this.indexCount = mesh.indices.length;
-
-    const module = device.createShaderModule({ label, code });
-    const vertexBuffers: GPUVertexBufferLayout[] = [
-      { arrayStride: 16, attributes: [{ format: 'float32x4', offset: 0, shaderLocation: 0 }] },
-    ];
-    this.scenePipeline = device.createRenderPipeline({
-      label: `${label} scene`,
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, layouts.lighting, layouts.object] }),
-      vertex: { module, entryPoint: 'vs', buffers: vertexBuffers },
-      fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba16float' }, { format: 'r32float' }] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
-    });
-    this.shadowPipeline = device.createRenderPipeline({
-      label: `${label} shadow`,
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, layouts.empty, layouts.object] }),
-      vertex: { module, entryPoint: 'vsShadow', buffers: vertexBuffers },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: {
-        format: 'depth32float',
-        depthWriteEnabled: true,
-        depthCompare: 'less',
-        depthBias: 2,
-        depthBiasSlopeScale: 2,
-      },
-    });
+    [this.scenePipeline, this.shadowPipeline] = pipelines;
     this.group = device.createBindGroup({
       label: `${label} group`,
       layout: layouts.object,
       entries: [{ binding: 0, resource: { buffer: this.instanceBuffer } }],
     });
+  }
+
+  /** Compiles both pipelines off the main thread; every kind can compile at once. */
+  static async create(
+    device: GPUDevice,
+    label: string,
+    code: string,
+    mesh: MeshData,
+    capacity: number,
+    floatsPerInstance: number,
+    layouts: Layouts,
+  ): Promise<Kind> {
+    const module = device.createShaderModule({ label, code });
+    const vertexBuffers: GPUVertexBufferLayout[] = [
+      { arrayStride: 16, attributes: [{ format: 'float32x4', offset: 0, shaderLocation: 0 }] },
+    ];
+    const pipelines = await Promise.all([
+      device.createRenderPipelineAsync({
+        label: `${label} scene`,
+        layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, layouts.lighting, layouts.object] }),
+        vertex: { module, entryPoint: 'vs', buffers: vertexBuffers },
+        fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba16float' }, { format: 'r32float' }] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+        depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+      }),
+      device.createRenderPipelineAsync({
+        label: `${label} shadow`,
+        layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, layouts.empty, layouts.object] }),
+        vertex: { module, entryPoint: 'vsShadow', buffers: vertexBuffers },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+        depthStencil: {
+          format: 'depth32float',
+          depthWriteEnabled: true,
+          depthCompare: 'less',
+          depthBias: 2,
+          depthBiasSlopeScale: 2,
+        },
+      }),
+    ]);
+    return new Kind(device, label, mesh, capacity, floatsPerInstance, layouts, pipelines);
   }
 
   upload() {
